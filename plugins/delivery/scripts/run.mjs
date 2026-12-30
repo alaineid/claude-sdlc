@@ -16,7 +16,7 @@ import {liveKeys,missingSources,pendingReceipts,recordAcceptance,recordReceipt,r
 import {holdPush,requirePushPass} from './push-condition.mjs'
 import {handoff} from './handoff.mjs'
 import {active,load,project,revision,save,snapshot,hash,usage} from './store.mjs'
-import {prPreparation,renderPublication,requireLength} from './pr-assistant.mjs'
+import {prPreparation,renderPublication,requireLength,postCIText} from './pr-assistant.mjs'
 import {prepareFile} from './pr-file.mjs'
 import {readFacts,refresh,completion} from './pr-state.mjs'
 import {prRemote} from './pr-remote.mjs'
@@ -40,7 +40,8 @@ function text(value,max=500) {
   return value.trim()
 }
 function syncDescription(p,run,facts){
-  const result=refresh(run,facts)
+  const postCI=run.ci?.results?()=>postCIText(p,run,results(p,run,checks(p,run,usage(p,run.id)))):undefined
+  const result=refresh(run,facts,postCI)
   if(result.status==='update')Object.assign(result,prepareFile(p,run,result.body))
   else delete run.publicationText.payload
   return result
@@ -119,6 +120,7 @@ function main([op,...args]) {
   const run=load(p,id)
   if(['acceptance','implement','verify','finish','prepublish'].includes(op))applyTicketTargets(run)
   if(op==='pr-text'||op==='pr-agent'){
+    requireValue(!run.pr,'Use pr-sync with a fresh snapshot of the existing PR. Never dispatch another PR assistant for linked CI results.')
     const agents=usage(p,id)
     const summary=results(p,run,checks(p,run,agents))
     if(op==='pr-agent'){
@@ -151,7 +153,7 @@ function main([op,...args]) {
     summary.evidence=currentEvidence(run)
     summary.pendingReceipts=pendingReceipts(run)
     if(run.publicationFlow && run.pr && !run.mergedAt)
-      summary.prDescription=run.publicationText?.head===run.pr.head && run.publicationText.confirmed?'verified':'pending pr-sync'
+      summary.prDescription=run.publicationText?.head===run.pr.head && run.publicationText.confirmed && !run.publicationText.needsSync?'verified':'pending pr-sync'
     const tester=checks(p,run,agents)
     return {run:summary,commandTiming:timing(run.session),deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run),progress:progress(run),agents,checks:tester}
   }
@@ -589,9 +591,17 @@ function main([op,...args]) {
     }
     if(publish || !run.ci)requireLength(p,run,()=>results(p,run,tester),remote)
   } else throw Error('Expected start, resume, coverage, dispatch, design, baseline, protect, generate, dependency, bootstrap, bootstrap-confirm, agreement, disposition, source, acceptance, receipt, handoff, push-hold, policy, prepublish, ci-result, reopen, ticket, add, note, stage, implement, gates, requires, verify, hold, revise, extend, resolved, retarget, defer, withdraw, final, rebind, retry, finish, report, link, monitor, postcheck, postresult or sync')
+  let prRefresh
+  if(['ci-result','finish'].includes(op) && run.pr && !run.mergedAt && run.ci?.results && run.publicationText){
+    run.publicationText.needsSync=true
+    delete run.publicationText.payload
+    prRefresh=(op==='ci-result' && next==='confirm-outcomes-with-tester'?'After tester signoff and finish, ':'Before handoff, ')+
+      'read the open non-draft PR (url, base, head, status, isDraft, body) and use pr-sync '+id+
+      ' <absolute JSON path>. Update only as authorized, then re-read and require verified. No second pr-agent or pr-text.'
+  }
   save(p,run)
   // Local releases still wait for finish. CI releases are already published.
-  if(op==='finish')next=run.mergedAt?'verify-merge-for-ticket-release':run.pr?'report-verified-pr':run.scope==='local'?'report-local':'publish-ready-pr'
+  if(op==='finish')next=run.mergedAt?'verify-merge-for-ticket-release':prRefresh?'verify-pr-description':run.pr?'report-verified-pr':run.scope==='local'?'report-local':'publish-ready-pr'
   const current=progress(run)
   const previousBudget=before?.reassess && current.stage!==before.stage?before:undefined
   const update={id,phase:run.phase,candidate:run.candidate,progress:current,previousBudget}
@@ -604,7 +614,7 @@ function main([op,...args]) {
     ? 'Independent tester only after final. No coordinator or developer baseline launches of registered commands. Use the tester result for the final comparison.'
     : undefined
   const publicationAdvice=next?.startsWith('publish-ready-pr')?
-    'Dispatch pr-agent once alongside independent local preparation. Render pr-text --agent on the committed head. Reuse its checkout while unchanged. '+(run.ci?.previousPR?
+    'Send prPreparation once alongside staging. Render pr-text --agent once after commit. It includes the goal. Pass --template=<absolute file> on that call only if required. Reuse bodyFile and checkout while unchanged. '+(run.ci?.previousPR?
       'Refresh the existing PR description with pr-sync. Keep the original URL and target. Do not create a second PR. ':
       'Create one ready PR with the returned bodyFile and require pr-sync verified. For a fresh open non-draft snapshot include --pr-facts on link and check prSync.status instead of repeating pr-sync. ')+
     help('link').usage+'. '+monitorAdvice(run)+' Use separate git -c core.fsmonitor=false add, commit and push calls with normal hooks in the foreground. After a hook denial inspect state and report the blocker. Never repeat an unchanged denial. Check for an existing PR first. '+(run.ci?.previousPR?'':'On Azure use az repos pr create --draft false with explicit organization, project, repository and branches. ')+'Verify the published head before retrying.':undefined
@@ -617,7 +627,7 @@ function main([op,...args]) {
     overlaps(p.root,run.baseline.head,run.candidate?.head,Object.keys(run.manifest?.paths??{}).concat(op==='verify'?[]:originalPaths)):undefined
   return {id,phase:run.phase,next,followupAdvice:op==='implement'?followupAdvice:undefined,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
     missingSources:op==='acceptance'?missingSources(run):undefined,
-    ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
+    prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
     pushConditions:run.pushConditions,followUps:run.followUps,gateCount:run.work?.gates.length,candidate:run.candidate,required:run.required,criteria:run.criteria,agents:run.workflowVersion>=6 && op!=='finish'?undefined:agents}
 }
 try {console.log(JSON.stringify(main(process.argv.slice(2))))}

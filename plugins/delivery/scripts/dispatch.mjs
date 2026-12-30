@@ -138,7 +138,7 @@ export function dispatch(p,run,role,risk,task,...options){
     if(pending.some(g=>!g.launch))body.push('For a missing launch use only the registered command at root '+JSON.stringify(run.root)+'. If cwd differs return the gate ID.')
     for(const {id,command,launch} of pending)if(command)
       body.push(id+' launch: '+(launch??command))
-    if(schedule?.command)body.push('Schedule before background suites. Launch only this batch verbatim within 30 seconds. If none fit append --wait once in background and check evidence. Report timeout. Never retry for capacity.\n'+schedule.command)
+    if(schedule?.command)body.push('Run this schedule once in foreground (timeout 120000). Waits up to 90s. If backgrounded, await its notification. Never poll or inspect slots. Launch only returned batch verbatim in background within 30s. Report timeout, no retry.\n'+schedule.command)
     body.push('Pending gates: '+(pending.map(g=>g.id+(g.run_in_background?' (run_in_background=true)':'')).join(', ')||'none')+
       '. Already reserved or retained: '+(keep.join(', ')||'none')+'. No additional test commands or focused reruns. Report any gap.')
     if(!entry && run.coordinated){

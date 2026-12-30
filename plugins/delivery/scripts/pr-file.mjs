@@ -1,5 +1,5 @@
 // A private, content-addressed copy of the exact host payload. Never evaluate it.
-import {closeSync,constants,fstatSync,openSync,readFileSync,writeFileSync} from 'node:fs'
+import {closeSync,constants,existsSync,fstatSync,openSync,readFileSync,writeFileSync} from 'node:fs'
 import {isAbsolute,join} from 'node:path'
 import {hash} from './store.mjs'
 import {inspectBody,section} from './pr-state.mjs'
@@ -33,9 +33,13 @@ export function prepareFile(p,run,body){
   if(inspectBody(body,proof.head).block!==section(proof.text,proof.head) || Buffer.byteLength(body)>1048576)
     throw Error('Expected one complete verification section and a bounded description.')
   const digest=hash(body),file=path(p,run,digest)
-  try{writeFileSync(file,body,{flag:'wx',mode:0o600})}
-  catch(error){if(error.code!=='EEXIST')throw error}
+  // Reuse an identical file without rewriting it. Always recheck the actual bytes and mode.
+  let reused=existsSync(file)
+  if(!reused){
+    try{writeFileSync(file,body,{flag:'wx',mode:0o600})}
+    catch(error){if(error.code!=='EEXIST')throw error; reused=true}
+  }
   if(!checkedFile(p,run,file,digest))throw Error('The private PR body file changed. Inspect it before continuing.')
   proof.payload=digest
-  return {bodyFile:file,bodySha256:digest}
+  return {bodyFile:file,bodySha256:digest,reused}
 }

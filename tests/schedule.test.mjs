@@ -179,7 +179,7 @@ for(const kind of ['build-feature','fix-bug']){
     assert.deepEqual(plan,{capacity:3,free:1,batch:['G1'],waiting:[],ready:true})
     const launch=f.run('dispatch','tester','low','Check the gate','--gate=node --test').prompt
     assert.match(launch,/G1 launch: .* && node --test\n/)
-    assert.match(launch,/--wait once in background/)
+    assert.match(launch,/foreground.*120000/)
     const slots=join(home,'.claude/delivery-v1/test-slots')
     const weights=()=>readdirSync(slots).map(n=>JSON.parse(readFileSync(join(slots,n)))).sort((a,b)=>a.weight-b.weight)
     assert.deepEqual(weights(),[{weight:1,hold:true},{weight:2}])
@@ -244,4 +244,82 @@ test('two small suites cannot claim the last slot together',async t=>{
   const results=await Promise.all(pair.map(f=>f.invoke('preflight',{},true)))
   assert.equal(results.filter(Boolean).length,1)
   assert.match(results.find(Boolean),/capacity busy/)
+})
+
+// A second scheduler used to wait for the full timeout or race the first for
+// its own hold. Synchronize with the actual waiting marker before releasing it.
+async function queue(f){
+  const dir=join(f.cwd,'.git','delivery-v1')
+  const waiter=f.schedule('G1','--wait')
+  const markers=()=>readdirSync(dir).filter(n=>n.startsWith(f.start.id+'.wait-'))
+  for(let n=0;!markers().length && n<100;n++)await new Promise(resolve=>setTimeout(resolve,20))
+  return {waiter,markers}
+}
+for(const kind of ['build-feature','fix-bug']){
+  test(kind+' one tester wait per gate releases on capacity, no extra reservation or polls',async t=>{
+    const home=fixture(t,kind).cwd
+    const busy=competing(t,kind,home),f=competing(t,kind,home)
+    assert.equal(busy.invoke('preflight'),undefined)
+    const {waiter,markers}=await queue(f)
+    const duplicate=f.schedule('G1','--wait')
+    let file,data
+    try{
+      const preview=await f.schedule('G1')
+      assert.equal(preview.waitInProgress,true)
+      assert.equal(markers().length,1)
+      file=join(f.cwd,'.git','delivery-v1',markers()[0])
+      data=readFileSync(file)
+      const repeated=await Promise.race([duplicate,new Promise(resolve=>setTimeout(resolve,2000).unref())])
+      assert.deepEqual(repeated,preview)
+      assert.deepEqual(repeated.batch,[])
+      assert.deepEqual(repeated.waiting,['G1'])
+      assert.match(repeated.next,/completion/i)
+      assert.match(f.invoke('preflight'),/already waiting/i)
+      assert.equal(f.run('report').checks.gates[0].attempts,0)
+    }finally{
+      busy.invoke('gate-output',{hook_event_name:'PostToolUseFailure',error:'denied'})
+      await Promise.all([duplicate,waiter])
+    }
+    assert.deepEqual((await waiter).batch,['G1'])
+    assert.equal(markers().length,0)
+    // A stale receipt from a killed process cannot block a later launch.
+    writeFileSync(file,data)
+    utimesSync(file,new Date(0),new Date(0))
+    assert.equal(f.invoke('preflight'),undefined)
+    assert.equal(markers().length,0)
+    assert.equal(f.run('report').checks.gates[0].attempts,1)
+  })
+  test(kind+' only the tester schedules and background is reserved for the actual suite',t=>{
+    const home=fixture(t,kind).cwd
+    const f=competing(t,kind,home)
+    const cmd='node "'+plugin+'scripts/schedule.mjs" '+f.start.id+' '+session+' G1'
+    const dispatch=f.run('dispatch','tester','low','Check the gate','--gate=node --test --test-concurrency=2')
+    assert.ok(dispatch.prompt.includes(cmd+' --wait'))
+    assert.match(dispatch.prompt,/foreground.*120000/)
+    assert.deepEqual(f.hook('route','Agent',dispatch),{})
+    const probe=opts=>f.invoke('preflight',{tool_input:{command:cmd+' --wait'},...opts})
+    assert.equal(probe({}),undefined)
+    assert.equal(probe({tool_input:{command:cmd}}),undefined)
+    assert.match(probe({agent_type:undefined,agent_id:undefined}),/tester/)
+    assert.match(probe({tool_input:{command:cmd+' --wait',run_in_background:true}}),/foreground/)
+    assert.match(f.pre('ls -la ~/.claude/delivery-v1/test-slots'),/scheduler/)
+    assert.match(f.hook('preflight','Read',{file_path:join(f.cwd,'.claude/delivery-v1/test-slots/example')}).permissionDecisionReason,/scheduler/)
+    assert.equal(f.run('report').checks.gates[0].attempts,0)
+  })
+}
+
+test('a live wait cannot reserve a changed gate',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const busy=competing(t,'fix-bug',home,3),f=competing(t,'build-feature',home,3)
+  assert.equal(busy.invoke('preflight'),undefined)
+  const {waiter,markers}=await queue(f)
+  f.run('rebind',f.candidate.token,'G1','node --test --test-concurrency=1','Use the approved serial runner')
+  const changed=await waiter
+  assert.equal(changed.stale,true)
+  assert.deepEqual(changed.batch,[])
+  assert.equal(markers().length,0)
+  const slots=join(home,'.claude','delivery-v1','test-slots')
+  assert.equal(readdirSync(slots).length,1)
+  assert.equal(f.run('report').checks.gates[0].attempts,0)
+  assert.deepEqual((await f.schedule('G1','--wait')).batch,['G1'])
 })

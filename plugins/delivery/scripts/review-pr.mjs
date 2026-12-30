@@ -53,6 +53,9 @@ export function reviewPlan(base,head,risk,domains,...extra){
       flags.push('Azure DevOps description exceeds '+azureLimit+' characters. Verify the full host text before any update.')
     if(state.status!=='current')flags.push(state.status==='unmanaged'?'PR verification is unmanaged. Verify PR test claims against the latest head.':
       'PR verification block is '+state.status+'. Compare test counts, retired checks and the latest commit.')
+    // A matching source SHA authenticates neither a CI claim nor its freshness.
+    if(state.status==='current' && /^- PR checks: PENDING\r?$/m.test(state.block))
+      flags.push('The managed section still reports PENDING. Compare required checks on this exact head and report stale text separately from failures. Do not edit.')
     try{
       const root=process.cwd(),remote=prRemote(root,facts.url)
       if(!remote || git(root,'rev-parse','--verify','refs/remotes/'+remote+'/'+facts.base)!==base)throw Error()

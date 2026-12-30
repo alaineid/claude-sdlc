@@ -61,7 +61,7 @@ for(const kind of ['build-feature','fix-bug']){
     assert.equal(progress.checks,undefined)
     const {testerPlan}=run('final',token,'reviewer',...gates)
     const probe=testerPlan.schedule.command
-    assert.match(probe,/ G2$/)
+    assert.match(probe,/ G2 --wait$/)
     assert.ok(!probe.includes('G1'))
     assert.ok(run('dispatch','tester','standard','Check guard').prompt.includes(probe))
     const tester=run('dispatch','tester','standard','Check guard','--gate=node --test')

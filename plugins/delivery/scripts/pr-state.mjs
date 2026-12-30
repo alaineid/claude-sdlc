@@ -47,19 +47,32 @@ function samePR(run,facts){
 
 // Replace only the previous verified block. Never append conflicting facts
 // to a legacy description or overwrite a human edit.
-export function refresh(run,facts){
+export function refresh(run,facts,postCI){
   const pr=samePR(run,facts),copy=run.publicationText
-  check(copy && copy.token===run.candidate?.token && copy.head===pr.head,'Render pr-text for this commit first.')
+  check(copy && copy.token===run.candidate?.token && copy.head===pr.head,'No matching managed text for the linked head. Preserve the description and reconcile manually.')
   const current=inspectBody(facts.body,pr.head)
+  if(postCI){
+    check(facts.isDraft===false && typeof facts.status==='string' && /^(open|opened|active)$/i.test(facts.status),
+      'Read the current open, non-draft PR including status and isDraft before refreshing CI facts.')
+    const text=postCI()
+    if(text!==copy.text){
+      if(copy.confirmed===hash(section(copy.text,pr.head)))copy.priorCI=copy.confirmed
+      copy.text=text
+    }
+    copy.session=run.session
+  }
   const local=section(copy.text,pr.head)
   const result={head:pr.head,url:pr.url,base:pr.base}
   if(current.status==='current' && clean(current.block)===clean(local)){
     copy.confirmed=hash(clean(local))
+    delete copy.priorCI
+    delete copy.needsSync
     return {...result,status:'verified'}
   }
   delete copy.confirmed
-  if(current.status!=='stale'||current.source!==run.ci?.previousPR?.head ||
-     !copy.previous || hash(clean(current.block))!==copy.previous)
+  const expected=postCI?(current.status==='current'?copy.priorCI:undefined):
+    current.status==='stale' && current.source===run.ci?.previousPR?.head?copy.previous:undefined
+  if(!expected || hash(clean(current.block))!==expected)
     return {...result,status:'manual',reason:current.status,section:local,
       next:'Unverified. Preserve human edits and reconcile manually. Include the complete section, then re-read and require pr-sync verified.'}
   const body=facts.body.replace(current.block,()=>local)
@@ -116,7 +129,7 @@ export function completion(run,facts,mode,actor){
   if(run.publicationFlow){
     const copy=run.publicationText
     const body=typeof facts.body==='string'?inspectBody(facts.body,pr.head):null
-    check(copy?.head===pr.head && copy.token===run.candidate?.token && body?.status==='current' &&
+    check(!copy?.needsSync && copy?.head===pr.head && copy.token===run.candidate?.token && body?.status==='current' &&
       copy.confirmed===hash(clean(body.block)),'Verify the current description with pr-sync before restoring autocomplete.')
   }
   check(Object.keys(current).every(k=>current[k]===previous.options[k]),'A completion option changed. Check the user choice first.')

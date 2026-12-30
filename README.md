@@ -38,6 +38,12 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.18
+
+For `/build-feature` and `/fix-bug`, the final tester makes one foreground scheduling request per batch. It returns immediately when capacity is available. A second request for the same waiting gate joins no queue and takes no slot. The coordinator waits for the tester’s result. A timeout preserves pending checks and spends no test attempt.
+
+The first PR description includes the goal and signed verification. Supply any required template on that call. After CI, `pr-sync` can refresh the confirmed section on the same open, ready PR. The coordinator checks the current description before an authorized update and verifies the host result afterward. `/review-pr` flags pending claims for comparison with actual checks and stays read-only.
+
 ## Delivery 1.11.17
 
 `/build-feature` and `/fix-bug` check the exact final tester assignment and its follow-ups. Register required checks before final and finish supplemental probes early. Renaming a script as support cannot authorize it. The publication plan explains when to skip monitoring and how to select manual or native monitoring during link. An eligible verified PR can still start its normal watcher with a combined readback.

@@ -1,7 +1,7 @@
 // A per-user CPU budget for coordinated local suites. Never share gate results,
 // test commands, permissions or checkout state across sessions.
 import os,{homedir} from 'node:os'
-import {join} from 'node:path'
+import {dirname,join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {randomUUID} from 'node:crypto'
 import {existsSync,lstatSync,mkdirSync,opendirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from 'node:fs'
@@ -105,7 +105,7 @@ export function scheduleCommand(run,indexes){
   if(!run.coordinated||!indexes.length)return
   const path=fileURLToPath(import.meta.url)
   if(/["$\x60\\\r\n]/.test(path)||!/^\w[\w-]*$/.test(run.session))return
-  return 'node '+JSON.stringify(path)+' '+run.id+' '+run.session+' '+indexes.map(i=>'G'+(i+1)).join(' ')
+  return 'node '+JSON.stringify(path)+' '+run.id+' '+run.session+' '+indexes.map(i=>'G'+(i+1)).join(' ')+' --wait'
 }
 // Reports are previews. Only the explicit tester command calls planBatch
 // with acquire=true, under the same lock as launch and settlement.
@@ -143,9 +143,25 @@ function write(file,item){
   writeFileSync(tmp,JSON.stringify(item),{flag:'wx',mode:0o600})
   renameSync(tmp,file)
 }
+// One bounded wait per pending gate. A marker is private to the checkpoint
+// and the exact session, candidate, batch, command and attempt. It takes
+// neither a slot nor a gate receipt. A killed scheduler expires on its own.
+const waitMs=90000
+function waitFile(run,index,gate){
+  return join(dirname(gate),run.id+'.wait-'+hash(holdFile(run,index)+':'+run.verification.checkId))
+}
+function waiter(file){
+  const stat=lstatSync(file,{throwIfNoEntry:false})
+  if(!stat)return
+  if(!stat.isFile()||stat.size>128)throw Error('Unsafe scheduler wait marker')
+  if(Date.now()-stat.mtimeMs>=waitMs){unlinkSync(file);return}
+  return JSON.parse(readFileSync(file,'utf8')).owner
+}
+const inProgress='The tester is already waiting. Await the original completion notification. No polling or additional waits.'
 export function claim(run,index,key,gate){
   const cost=slots(run,index)
   return locked(()=>{
+    if(waiter(waitFile(run,index,gate)))return inProgress
     const file=fileFor(run,key),hold=holdFile(run,index)
     const holds=new Map(),free=available(true,holds)
     if(free+(holds.get(hold)??0)<cost||existsSync(file))
@@ -169,29 +185,51 @@ export function settle(run,key,output){
     else if(validTask(output.taskId,output.path))write(file,{...item,taskId:output.taskId,path:output.path})
   })
 }
+function request(p,id,session,indexes,wait){
+  const until=Date.now()+(wait?waitMs:0),owner=randomUUID(),owned=[]
+  let original
+  try{
+    for(;;){
+      const run=load(p,id)
+      if(!indexes.length||!['build-feature','fix-bug'].includes(run.kind)||run.session!==session||run.phase!=='review'||!run.coordinated||
+        !run.verification?.final||run.verification.hold||!run.suiteCapture||indexes.some(i=>i<0||!run.work.gates[i]))
+        throw Error('Supply the active session and registered final suite IDs.')
+      const files=new Map(indexes.map(i=>[i,waitFile(run,i,reservation(p,run,i))]))
+      if(original && indexes.some(i=>files.get(i)!==original.get(i)))
+        return {ready:false,batch:[],stale:true,next:'The assignment changed. Return for the current tester plan.'}
+      original=files
+      const weights=costs(run,indexes)
+      const plan=locked(()=>{
+        const pending=indexes.filter(i=>run.work.capture?.[i]&&!run.verification.passed?.includes('G'+(i+1))&&!existsSync(reservation(p,run,i)))
+        if(!pending.length)return {ready:true,batch:[],waiting:[]}
+        const markers=pending.map(i=>files.get(i))
+        if(markers.some(file=>{
+          const other=waiter(file)
+          return other && other!==owner
+        }))return {ready:false,batch:[],waiting:pending.map(i=>'G'+(i+1)),waitInProgress:true,next:inProgress}
+        const batch=planBatch(run,pending,true,weights)
+        if(!wait || batch.batch.length || batch.ready)return batch
+        if(Date.now()>=until)return {...batch,next:'Capacity still busy. Report free and needed slots. Keep pending gates and the same tester. Do not loop or retry a gate.'}
+        if(!owned.length)for(const file of markers){
+          write(file,{owner})
+          owned.push(file)
+        }
+      })
+      if(plan)return plan
+      sleep(Math.min(1200,until-Date.now()))
+    }
+  }finally{
+    if(owned.length)locked(()=>{
+      for(const file of owned)if(waiter(file)===owner)unlinkSync(file)
+    })
+  }
+}
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
     const [id,session,...args]=process.argv.slice(2),p=project(process.cwd())
     const wait=args.at(-1)==='--wait'
     if(wait)args.pop()
-    const until=Date.now()+(wait?90000:0)
     const indexes=[...new Set(args)].map(key=>/^G[1-9]\d*$/.test(key)?Number(key.slice(1))-1:-1)
-    let plan
-    do{
-      const run=load(p,id)
-      if(!indexes.length||!['build-feature','fix-bug'].includes(run.kind)||run.session!==session||run.phase!=='review'||!run.coordinated||
-        !run.verification?.final||run.verification.hold||!run.suiteCapture||indexes.some(i=>i<0||!run.work.gates[i]))
-        throw Error('Supply the active session and registered final suite IDs.')
-      const weights=costs(run,indexes)
-      plan=locked(()=>{
-        const pending=indexes.filter(i=>run.work.capture?.[i]&&!run.verification.passed?.includes('G'+(i+1))&&!existsSync(reservation(p,run,i)))
-        return planBatch(run,pending,true,weights)??{ready:true,batch:[],waiting:[]}
-      })
-      if(plan.batch.length||plan.ready||Date.now()>=until)break
-      sleep(1200)
-    }while(true)
-    if(wait && !plan.batch.length && !plan.ready)
-      plan.next='Capacity still busy. Report free and needed slots. Keep pending gates and the same tester. Do not loop or retry a gate.'
-    console.log(JSON.stringify(plan))
+    console.log(JSON.stringify(request(p,id,session,indexes,wait)))
   }catch(error){console.error(error.message);process.exitCode=1}
 }

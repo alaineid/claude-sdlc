@@ -52,7 +52,8 @@ export function publicationProblem(event,p){
   if(op==='create' && (run.pr||run.ci?.previousPR))return 'Update the existing PR. Use link and pr-sync on the new head.'
   const proof=run.publicationText
   if(!proof || proof.token!==run.candidate?.token || proof.session!==event.session_id || proof.head!==revision(p).head)
-    return 'Dispatch pr-agent once and run pr-text --agent on the reviewed commit first. Use an explicit fallback only if unavailable or invalid.'
+    return run.pr?'Recheck the linked head, then use pr-sync on a fresh snapshot. Preserve edits.':
+      'Dispatch pr-agent once and run pr-text --agent on the reviewed commit first. Use an explicit fallback only if unavailable or invalid.'
   if(op==='edit' && run.pr?.head!==proof.head)return 'Link this head to the original PR before pr-sync.'
   if(!matchesPayload(command,p,run))
     return 'Keep the complete managed section. Use the current bodyFile from pr-text for create or pr-sync for update. Use --body-file where supported. Verify the live PR before any retry.'

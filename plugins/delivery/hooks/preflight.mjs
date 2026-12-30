@@ -188,6 +188,12 @@ function checkout(cwd){
   return projects.get(cwd)
 }
 
+// The shared slot directory contains receipts for other sessions. The
+// scheduler alone reports this session's batches and remaining capacity.
+function slotAccess(input){
+  return /\.claude\/delivery-v1\/test-slots(?:[/'"\s]|$)/.test(input.command??input.path??input.pattern??input.file_path??'')
+}
+
 async function workPolicy(event){
   const {cwd,session_id,agent_type:role,tool_name,tool_input}=event
   const inspection={}
@@ -215,9 +221,13 @@ async function workPolicy(event){
     }
     const isolated=!run && (reviewing(event) || implementing(event))
     if(!run && !isolated)return fallback
+    if((run?.coordinated||isolated) && ['Bash','Read','Grep','Glob'].includes(tool_name) && slotAccess(tool_input))
+      return 'Use the tester’s scheduler result. Never poll or inspect the shared slot directory.'
     if(bash && /^\s*node\s+(?:"[^"]*\/schedule\.mjs"|'[^']*\/schedule\.mjs'|\S*\/schedule\.mjs)\s/.test(tool_input.command) && reviewing(event))
       return 'Standalone PR review is read-only. Never reserve test capacity or start suites.'
     if(bash && reviewing(event)){
+      if(/\brun\.mjs["']?\s+["']?(?:pr-sync|pr-options|pr-text|pr-agent|link|ci-result|prepublish|finish)\b/.test(tool_input.command))
+        return 'Standalone PR review is read-only. Do not prepare or refresh an implementation PR.'
       const {testInvocation}=await import('../scripts/test-policy.mjs')
       if(testInvocation(tool_input.command) || /^Support:\s/.test(tool_input.description??'') && !supportRead(tool_input.command) && !inspectionRead(tool_input.command) ||
          /(?:^|[;&|]\s*)\s*(?:node|python[\d.]*|ruby|perl|bash|sh)\s+(?:--input-type=\S+\s+)?(?:-[ec]|--eval)\b/.test(tool_input.command))
@@ -290,6 +300,11 @@ async function policyForRun(p,run,event,inspection){
   const {cwd,session_id,agent_id,agent_type:role,tool_input:{command}}=event
   const {hash}=await import('../scripts/store.mjs')
   if(event.tool_name==='Bash'){
+    if(run.coordinated && command.includes('schedule.mjs') && capacityRead(run,command)){
+      if(role!=='delivery:tester')return 'The final tester owns scheduling. Await the existing result without launching another wait.'
+      if(event.tool_input.run_in_background && /--wait['"]?\s*$/.test(command))
+        return 'Run the schedule once in foreground with timeout 120000. Use background only for the actual suites.'
+    }
     if(run.testPolicy?.mode==='ci-only'){
       const {testInvocation,liveTarget}=await import('../scripts/test-policy.mjs')
       if(testInvocation(command) && !liveTarget(run,event))return 'Tests are CI-only in this project. Use permitted static checks, then the PR policy build. For an explicitly authorized external live case see ci.md for the required environment, mapped row and named test.'
@@ -389,6 +404,7 @@ async function preflight(event){
     const reason=prematureGit(input.command,cwd,session_id,!!role || !!event.agent_id,event,checkout,reviewing)
     if(reason)return reason
   }
+  if(tool==='Read' && session_id && slotAccess(input))return workPolicy(event)
   if(['Edit','Write','MultiEdit','NotebookEdit'].includes(tool) && session_id)return workPolicy(event)
   // Include the coordinator only for a matching run in this session and checkout.
   if(!role && !event.agent_id && session_id && ['Bash','Grep','Glob'].includes(tool))return workPolicy(event)
