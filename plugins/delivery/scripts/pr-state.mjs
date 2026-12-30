@@ -3,6 +3,7 @@
 import {openSync,fstatSync,readFileSync,closeSync,constants} from 'node:fs'
 import {isAbsolute} from 'node:path'
 import {hash} from './store.mjs'
+import {ticketHold} from './ticket-hold.mjs'
 import {isDeepStrictEqual} from 'node:util'
 
 function check(ok,message){if(!ok)throw Error(message)}
@@ -111,21 +112,24 @@ export function completion(run,facts,mode,actor){
   check(!enabled || facts.autoCompleteSetBy.id===actor,'Another user controls autocomplete. Preserve their settings.')
   const current=options(facts.completionOptions??{})
   const previous=run.azureCompletion
+  const hold=ticketHold(run)
+  const warning=hold && enabled && current.transitionWorkItems!==false?{ticketHold:hold}:{}
   if(mode==='capture'){
     if(enabled){
       check(facts.completionOptions,'Read the complete options before capture.')
       run.azureCompletion={url:pr.url,base:pr.base,head:pr.head,actor,options:current}
     }
-    return {status:enabled?'saved':'off',head:pr.head,hasSnapshot:!!run.azureCompletion}
+    return {status:enabled?'saved':'off',head:pr.head,hasSnapshot:!!run.azureCompletion,...warning}
   }
   check(previous && previous.url===pr.url && previous.base===pr.base && previous.actor===actor &&
     [pr.head,run.ci?.previousPR?.head].includes(previous.head),'Require saved settings from this PR and authorized user.')
   if(enabled){
     check(isDeepStrictEqual(previous.options,current),'Completion options changed. Preserve the live settings and reconcile manually.')
     previous.head=pr.head
-    return {status:'verified',head:pr.head}
+    return {status:'verified',head:pr.head,...warning}
   }
   check(mode==='restore' && facts.mergeStatus==='succeeded','Require explicit authorization and a conflict-free active head.')
+  check(!hold || previous.options.transitionWorkItems===false,hold)
   if(run.publicationFlow){
     const copy=run.publicationText
     const body=typeof facts.body==='string'?inspectBody(facts.body,pr.head):null

@@ -5,6 +5,7 @@ import {basename,isAbsolute} from 'node:path'
 import {load,project} from '../scripts/store.mjs'
 import {parse} from '../scripts/ticket.mjs'
 import {reviewing} from './invocation.mjs'
+import {recoverTicket} from '../scripts/ticket-recovery.mjs'
 
 function option(args,...names){
   const values=[]
@@ -121,6 +122,10 @@ function guard(event){
       const run=load(p,name.slice(0,10))
       if(run.scope!=='local' && [run.session,run.syncSession,run.release?.session].includes(session))runs.push(run)
     }catch{ /* An unrelated invalid record must not disable checks on a valid run. */ }
+  }
+  if(writes.some(item=>item.tracker==='azure')){
+    try{if(recoverTicket(event,runs))return}
+    catch{return 'Azure recovery requires the coordinator, fresh evidence and the exact one-use ticket-recovery command.'}
   }
   runs.sort((a,b)=>Number(a.phase==='complete')-Number(b.phase==='complete') || String(b.updated).localeCompare(String(a.updated)))
   for(const item of writes){

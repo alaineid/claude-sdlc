@@ -1,4 +1,6 @@
-import {help,livePlan,reconcileCommand} from './commands.mjs'
+import {ticketHold} from './ticket-hold.mjs'
+import {ticketRecovery} from './ticket-recovery.mjs'
+import {help,livePlan,reconcileCommand,ciAdvice} from './commands.mjs'
 import {coverage,requireCoverage,mapCoverage} from './coverage.mjs'
 import {overlaps} from './overlap.mjs'
 import {results,annotate} from './reporting.mjs'
@@ -9,7 +11,7 @@ import {planExport,detectProtected,protect,keepCheckedCommit} from './generated.
 import {brief,reviewEvidence,operational,operationalPlan,reconcileGap,requireOperations} from './review-context.mjs'
 import {initialBase,preview,confirm} from './bootstrap.mjs'
 import {configure,detectTests,testInvocation} from './test-policy.mjs'
-import {inPublication,linkCI,prepareDeployment,prepublish,preserveFinal,recordCI,reopen,verifiedHead} from './ci.mjs'
+import {prHandoff,inPublication,linkCI,prepareDeployment,prepublish,preserveFinal,recordCI,reopen,verifiedHead} from './ci.mjs'
 import {randomBytes} from 'node:crypto'
 import {applyTicketTargets} from '../hooks/source.mjs'
 import {liveKeys,missingSources,pendingReceipts,recordAcceptance,recordReceipt,requireLive,requireReceipts,requireSources} from './acceptance.mjs'
@@ -44,6 +46,8 @@ function syncDescription(p,run,facts){
   const result=refresh(run,facts,postCI)
   if(result.status==='update')Object.assign(result,prepareFile(p,run,result.body))
   else delete run.publicationText.payload
+  if(result.status==='verified' && ['ci-verified','deployment-pending'].includes(run.phase) && !run.mergedAt && followup(run)?.checks.some(c=>c.status==='PENDING'))
+    result.next='verify-merge-then-deployment'
   return result
 }
 
@@ -118,6 +122,10 @@ function main([op,...args]) {
   }
   const [id,arg,...rest]=args
   const run=load(p,id)
+  if(op==='ticket-recovery'){
+    requireValue(rest.length===1 && /^--session=[\w-]{8,128}$/.test(rest[0]),help(op).usage)
+    return ticketRecovery(p,run,arg,rest[0].slice(10))
+  }
   if(['acceptance','implement','verify','finish','prepublish'].includes(op))applyTicketTargets(run)
   if(op==='pr-text'||op==='pr-agent'){
     requireValue(!run.pr,'Use pr-sync with a fresh snapshot of the existing PR. Never dispatch another PR assistant for linked CI results.')
@@ -155,7 +163,7 @@ function main([op,...args]) {
     if(run.publicationFlow && run.pr && !run.mergedAt)
       summary.prDescription=run.publicationText?.head===run.pr.head && run.publicationText.confirmed && !run.publicationText.needsSync?'verified':'pending pr-sync'
     const tester=checks(p,run,agents)
-    return {run:summary,commandTiming:timing(run.session),deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run),progress:progress(run),agents,checks:tester}
+    return {run:summary,ticketHold:ticketHold(run),ciAdvice:ciAdvice(run),commandTiming:timing(run.session),deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run),progress:progress(run),agents,checks:tester}
   }
   if(['sync','postcheck','postresult','monitor'].includes(op)){
     let response
@@ -184,7 +192,7 @@ function main([op,...args]) {
       }
     }
     save(p,run)
-    return {id,phase:run.phase,...response,watch:monitorStatus(p,run),progress:progress(run)}
+    return {id,phase:run.phase,...response,ticketHold:ticketHold(run),watch:monitorStatus(p,run),progress:progress(run)}
   }
   if(op==='receipt'){
     requireValue(rest.length===3 && run.scope!=='local' && !run.verification?.hold &&
@@ -228,7 +236,7 @@ function main([op,...args]) {
     const agentTiming=agents.map(({role,model,effort,seconds,estimatedUSD})=>({role,model,effort,seconds,estimatedUSD}))
     return {id,phase:run.phase,...pr,publicationCheck,prSync,monitor:run.monitor,agentTiming,commandTiming:timing(run.session),results:results(p,run,checks(p,run,agents)),
       ...(run.ci?.deploymentOnly?{deploymentOnly:true,postMerge:followup(run),next:'verify-required-builds-before-deployment'}:{}),
-      ciReconcile:reconcileCommand(run),
+      ciReconcile:reconcileCommand(run),ciAdvice:ciAdvice(run),ticketHold:ticketHold(run),
       pendingReceipts:pendingReceipts(run),watch:monitorStatus(p,run),progress:progress(run)}
   }
   // A local-policy PR can still hit conflicts after finish. Require an
@@ -590,15 +598,9 @@ function main([op,...args]) {
       delete run.manifest
     }
     if(publish || !run.ci)requireLength(p,run,()=>results(p,run,tester),remote)
-  } else throw Error('Expected start, resume, coverage, dispatch, design, baseline, protect, generate, dependency, bootstrap, bootstrap-confirm, agreement, disposition, source, acceptance, receipt, handoff, push-hold, policy, prepublish, ci-result, reopen, ticket, add, note, stage, implement, gates, requires, verify, hold, revise, extend, resolved, retarget, defer, withdraw, final, rebind, retry, finish, report, link, monitor, postcheck, postresult or sync')
+  } else throw Error('Expected start, resume, coverage, dispatch, design, baseline, protect, generate, dependency, bootstrap, bootstrap-confirm, agreement, disposition, source, acceptance, receipt, handoff, push-hold, policy, prepublish, ci-result, reopen, ticket, ticket-recovery, add, note, stage, implement, gates, requires, verify, hold, revise, extend, resolved, retarget, defer, withdraw, final, rebind, retry, finish, report, link, monitor, postcheck, postresult or sync')
   let prRefresh
-  if(['ci-result','finish'].includes(op) && run.pr && !run.mergedAt && run.ci?.results && run.publicationText){
-    run.publicationText.needsSync=true
-    delete run.publicationText.payload
-    prRefresh=(op==='ci-result' && next==='confirm-outcomes-with-tester'?'After tester signoff and finish, ':'Before handoff, ')+
-      'read the open non-draft PR (url, base, head, status, isDraft, body) and use pr-sync '+id+
-      ' <absolute JSON path>. Update only as authorized, then re-read and require verified. No second pr-agent or pr-text.'
-  }
+  if(['ci-result','finish'].includes(op))({next,prRefresh}=prHandoff(run,next))
   save(p,run)
   // Local releases still wait for finish. CI releases are already published.
   if(op==='finish')next=run.mergedAt?'verify-merge-for-ticket-release':prRefresh?'verify-pr-description':run.pr?'report-verified-pr':run.scope==='local'?'report-local':'publish-ready-pr'
@@ -627,7 +629,7 @@ function main([op,...args]) {
     overlaps(p.root,run.baseline.head,run.candidate?.head,Object.keys(run.manifest?.paths??{}).concat(op==='verify'?[]:originalPaths)):undefined
   return {id,phase:run.phase,next,followupAdvice:op==='implement'?followupAdvice:undefined,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
     missingSources:op==='acceptance'?missingSources(run):undefined,
-    prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
+    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
     pushConditions:run.pushConditions,followUps:run.followUps,gateCount:run.work?.gates.length,candidate:run.candidate,required:run.required,criteria:run.criteria,agents:run.workflowVersion>=6 && op!=='finish'?undefined:agents}
 }
 try {console.log(JSON.stringify(main(process.argv.slice(2))))}

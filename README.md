@@ -38,6 +38,12 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.19
+
+`/build-feature` and `/fix-bug` now prompt for a verified PR description before recommending a merge with outstanding live checks. A project watcher must record the exact head with `ci-result`. The built-in reconciler returns the same refresh instructions. Record each live result before discussing repairs. A single reminder can catch missing evidence at handoff. It never creates a verdict.
+
+For linked Azure tickets the plugin warns about premature closure and guards recognized completion commands while verification is pending. Manual merges in Azure remain under the user's control. If Azure closes the single eligible ticket early, see [the ticket lifecycle](plugins/delivery/lifecycle.md) for a one-time, explicitly requested correction. `/review-pr` flags missing CI evidence, outstanding checks and risky completion settings without changing them.
+
 ## Delivery 1.11.18
 
 For `/build-feature` and `/fix-bug`, the final tester makes one foreground scheduling request per batch. It returns immediately when capacity is available. A second request for the same waiting gate joins no queue and takes no slot. The coordinator waits for the tester’s result. A timeout preserves pending checks and spends no test attempt.

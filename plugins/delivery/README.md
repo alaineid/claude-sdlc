@@ -4,6 +4,12 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.19
+
+`/build-feature` and `/fix-bug` now prompt for a verified PR description before recommending a merge with outstanding live checks. A project watcher must record the exact head with `ci-result`. The built-in reconciler returns the same refresh instructions. Record each live result before discussing repairs. A single reminder can catch missing evidence at handoff. It never creates a verdict.
+
+For linked Azure tickets the plugin warns about premature closure and guards recognized completion commands while verification is pending. Manual merges in Azure remain under the user's control. If Azure closes the single eligible ticket early, see lifecycle.md for a one-time, explicitly requested correction. `/review-pr` flags missing CI evidence, outstanding checks and risky completion settings without changing them.
+
 ## Delivery 1.11.18
 
 For `/build-feature` and `/fix-bug`, the final tester makes one foreground scheduling request per batch. It returns immediately when capacity is available. A second request for the same waiting gate joins no queue and takes no slot. The coordinator waits for the tester’s result. A timeout preserves pending checks and spends no test attempt.

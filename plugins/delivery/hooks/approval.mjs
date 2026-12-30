@@ -4,6 +4,7 @@ import {checkoutAdvice} from '../scripts/inspect.mjs'
 import {begin,continued} from '../scripts/timing.mjs'
 import {complexityAdvice} from '../scripts/policy.mjs'
 import {intake} from './invocation.mjs'
+import {recoveryPrompt} from '../scripts/ticket-recovery.mjs'
 import {readFileSync} from 'node:fs'
 import {active,load,project,save,usage} from '../scripts/store.mjs'
 import {approveBootstrap} from '../scripts/bootstrap.mjs'
@@ -61,6 +62,7 @@ try {
     process.exit(0)
   }
   const submitted=Date.now()
+  const recovery=recoveryPrompt(event)
   let title,review=false,kind,advice
   const message=intake(event,(command,args)=>{
     kind=command
@@ -70,7 +72,7 @@ try {
   })
   begin(event,kind,submitted)
   // Review input cannot grant exceptions or add a hold to an implementation run.
-  const messages=[message,kind && checkoutAdvice,advice,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
+  const messages=[message,recovery,kind && checkoutAdvice,advice,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
   hint(messages.join('\n'),title)
 }
 catch {hint('Unable to record the user restriction or decision. Pause publication and check the delivery run.')}

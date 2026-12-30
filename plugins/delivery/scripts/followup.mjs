@@ -34,7 +34,12 @@ export function followup(run){
   const checks=current(run)
   const missing=pending(run)
   const status=checks.some(c=>c.status==='FAIL')?'FAIL':missing.length?'PENDING':'PASS'
-  return {status,missing,checks,head:run.pr?.head,merge:run.merge,mergedAt:run.mergedAt}
+  const record=run.mergedAt && run.merge && run.pr?.head && checks.some(c=>c.status==='PENDING')?
+    'Record each observed outcome immediately, including FAIL before asking to repair. Leave unrun checks PENDING. '+
+    'Use postresult '+run.id+' '+run.kind+' <attempt> '+run.pr.head+' '+run.merge+
+    ' <PASS|FAIL|BLOCKED|SKIP> <reference> <observation> --session='+(run.syncSession??run.session)+
+    ' with the matching attempt from checks. Retry only with a fresh postcheck --retry.':undefined
+  return {status,missing,checks,record,head:run.pr?.head,merge:run.merge,mergedAt:run.mergedAt}
 }
 
 // A coordinator's post-merge observations never sign a tester verdict, waive a
@@ -100,6 +105,16 @@ export function recordResult(run,kind,[attempt,head,merge,status,ref,result,...e
   return item
 }
 
+export function earlyChecks(run){
+  const latest=current(run)
+  // Pending is eligible only for a first attempt. A retry may not hide a
+  // previous failure, and a PASS must belong to the verified merge.
+  return !run.postRequest && latest.some(c=>c.status==='PENDING') &&
+    (run.phase==='complete' && (!run.ci || run.ci.localRepair) || verifiedResults(run)) &&
+    latest.every(c=>c.status==='PENDING'?run.postChecks.find(item=>item.name===c.name)===c:
+      c.status==='PASS' && !!run.merge && c.head===run.pr.head && c.merge===run.merge)
+}
+
 // Normal sync observes only. A separate explicit release requires fresh facts
 // on the exact same PR, a timestamp, completed acceptance and no open checks.
 // A ticket registered with --on-merge may move first, while its planned checks
@@ -120,16 +135,11 @@ export function reconcile(run,kind,args,sync){
     check(!run.mergedAt || (Date.parse(run.mergedAt)===when && run.merge===result.merge),'Merge evidence changed')
     run.mergedAt=new Date(when).toISOString()
     run.merge=result.merge
+    if(run.publicationText)delete run.publicationText.payload
   }
   const open=pending(run)
   const receipts=pendingReceipts(run)
-  const latest=current(run)
-  // Pending is eligible only for a first attempt. A retry may not hide a
-  // previous failure, and a PASS must belong to the verified merge.
-  const early=!!tickets?.length && !run.postRequest && latest.some(c=>c.status==='PENDING') &&
-    (run.phase==='complete' && (!run.ci || run.ci.localRepair) || verifiedResults(run)) &&
-    latest.every(c=>c.status==='PENDING'?run.postChecks.find(item=>item.name===c.name)===c:
-      c.status==='PASS' && c.head===run.pr.head && c.merge===run.merge)
+  const early=!!tickets?.length && earlyChecks(run)
   const blocked=!timed?'Verify fresh merge facts and timestamp':!early && open.length?'Pending post-merge checks: '+open.join(', '):
     receipts.length?'Missing receipts for '+receipts.map(item=>item.key+' '+item.destination).join(', '):
     !early && run.phase!=='complete'?'Complete independent verification first':!release?'Recheck the host and use --release before any transition':undefined

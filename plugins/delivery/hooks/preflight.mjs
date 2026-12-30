@@ -226,7 +226,8 @@ async function workPolicy(event){
     if(bash && /^\s*node\s+(?:"[^"]*\/schedule\.mjs"|'[^']*\/schedule\.mjs'|\S*\/schedule\.mjs)\s/.test(tool_input.command) && reviewing(event))
       return 'Standalone PR review is read-only. Never reserve test capacity or start suites.'
     if(bash && reviewing(event)){
-      if(/\brun\.mjs["']?\s+["']?(?:pr-sync|pr-options|pr-text|pr-agent|link|ci-result|prepublish|finish)\b/.test(tool_input.command))
+      if(/\brun\.mjs["']?\s+["']?(?:pr-sync|pr-options|pr-text|pr-agent|link|ci-result|prepublish|finish|ticket-recovery|postcheck|postresult|monitor|sync|receipt)\b/.test(tool_input.command) ||
+         /\bci-watch\.mjs\b.*--reconcile\b/.test(tool_input.command))
         return 'Standalone PR review is read-only. Do not prepare or refresh an implementation PR.'
       const {testInvocation}=await import('../scripts/test-policy.mjs')
       if(testInvocation(tool_input.command) || /^Support:\s/.test(tool_input.description??'') && !supportRead(tool_input.command) && !inspectionRead(tool_input.command) ||

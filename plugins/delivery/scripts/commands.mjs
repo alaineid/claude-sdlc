@@ -6,6 +6,7 @@ const syntax={
   resume:'<kind> <session> [id]',
   handoff:'<id>',
   report:'<id>',
+  'ticket-recovery':'<id> <absolute JSON path> --session=<session>',
   ticket:'<id> <ticket URL> <category> [--access=...] [--merge-state=... [--on-merge]] [candidate states...]',
   source:'<id> <ticket URL> <absolute scratch path>',
   acceptance:'<id> <ticket URL or request> <R keys|check or live|outcome> ...',
@@ -61,6 +62,14 @@ export function help(key){
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'"
 export function nodeCommand(script,...args){
   return ['node',quote(fileURLToPath(new URL(script,import.meta.url))),...args.map(quote)].join(' ')
+}
+export function ciAdvice(run){
+  if(run.phase!=='ci-pending' || !run.pr || run.mergedAt)return
+  const policy=run.ci?.deploymentOnly && !run.ci.suites?.length?
+    'Use --required=name|status|reference for each required policy or --no-required-builds=<verified policy reference>.':
+    'Use name|status|reference in policy order.'
+  return 'After a project watcher, immediately record the verified head with ci-result '+run.id+' '+run.pr.head+' '+quote(run.pr.url)+' '+quote(run.pr.base)+'. '+policy+
+    ' Quote each row. A reconciled watcher already records results. Before recommending merge, follow prRefresh on the open PR and require pr-sync verified.'
 }
 export function reconcileCommand(run){
   if(run.phase==='ci-pending' && ['github','azure'].includes(run.pr?.host))

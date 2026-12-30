@@ -128,6 +128,25 @@ export function recordCI(p,run,head,url,base,rows,agents){
   return failed?'diagnose-failed-checks':green?'confirm-outcomes-with-tester':'await-build'
 }
 
+// Either CI recorder invalidates the previous description, including any
+// unsubmitted update. A later handoff must see the same outstanding action.
+export function prHandoff(run,next){
+  if(!run.pr || run.mergedAt || !run.ci?.results || !run.publicationText)return {next}
+  run.publicationText.needsSync=true
+  delete run.publicationText.payload
+  return pendingRefresh(run,next)
+}
+
+export function pendingRefresh(run,next){
+  if(!run.pr || run.mergedAt || !run.publicationText?.needsSync)return {}
+  const deployment=['ci-verified','deployment-pending'].includes(run.phase) && run.postChecks?.some(c=>c.status==='PENDING')
+  const when=deployment?'Before recommending merge, while live checks are pending, ':
+    run.phase==='ci-verified'?'After tester signoff and finish, ':'Before handoff, '
+  return {next:deployment || run.phase==='complete'?'verify-pr-description':next,
+    prRefresh:when+'read the open non-draft PR (url, base, head, status, isDraft, body) and use pr-sync '+run.id+
+      ' <absolute JSON path>. Update only as authorized, then re-read and require verified. Report a blocked or stale description. Never edit a merged PR or rerun pr-agent or pr-text.'}
+}
+
 export function verifiedHead(p,run,head){
   const {ci}=run
   requireValue(['ci-verified','deployment-pending'].includes(run.phase) && head && verifiedResults(run,head),

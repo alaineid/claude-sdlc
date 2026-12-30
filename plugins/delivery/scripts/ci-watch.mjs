@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
 import {git,load,project,save,usage} from './store.mjs'
-import {recordCI} from './ci.mjs'
+import {prHandoff,recordCI} from './ci.mjs'
 import {followup} from './followup.mjs'
 
 function match(ok){
@@ -169,9 +169,10 @@ export function reconcileObservation(p,initial,observed){
     return (i<run.ci.suites.length?'':'--required=')+[name,status,reference].join('|')
   })
   const next=recordCI(p,run,observed.head,observed.url,observed.base,rows,usage(p,run.id))
+  const handoff=prHandoff(run,next)
   match(load(p,initial.id).updated===initial.updated)
   save(p,run)
-  return {phase:run.phase,next,observed,postMerge:followup(run)}
+  return {phase:run.phase,...handoff,observed,postMerge:followup(run)}
 }
 
 export async function watchCI(check,pause=wait){

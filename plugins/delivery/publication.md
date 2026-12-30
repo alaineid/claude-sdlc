@@ -63,6 +63,8 @@ Follow project-specific restrictions on hosted CI and review requests. Address a
 
 ## Updating verified CI results
 
+For a project watcher record the complete exact-head policy evidence with `ci-result` as soon as it arrives. A reconciled built-in watcher already records the results. While live checks await deployment, follow prRefresh now, before recommending merge. Preserve LIVE and PENDING. Verify the open PR after updating. If the PR has already merged, discard any prepared edit and report stale text separately. Include ticketHold in the handoff. Do not enable Azure work item transitions while it applies.
+
 After linking a PR, use `pr-sync` for the same head. Never prepare another PR or rerun the PR assistant to update checks. When prRefresh calls for an update, use a fresh open, non-draft host snapshot with url, base, head, body, status and isDraft. Preserve all text outside the previously confirmed section. Compare the full current description and revision again immediately before an authorized edit. On a mismatch re-read and reassess. Verify the edited description with a fresh read and pr-sync. If the PR has merged, permission is missing, or the update is manual, report any stale description separately from the actual CI result. No automatic edits in /review-pr.
 
 ## PR verification and completion settings

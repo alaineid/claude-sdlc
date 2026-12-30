@@ -54,8 +54,15 @@ export function reviewPlan(base,head,risk,domains,...extra){
     if(state.status!=='current')flags.push(state.status==='unmanaged'?'PR verification is unmanaged. Verify PR test claims against the latest head.':
       'PR verification block is '+state.status+'. Compare test counts, retired checks and the latest commit.')
     // A matching source SHA authenticates neither a CI claim nor its freshness.
-    if(state.status==='current' && /^- PR checks: PENDING\r?$/m.test(state.block))
-      flags.push('The managed section still reports PENDING. Compare required checks on this exact head and report stale text separately from failures. Do not edit.')
+    if(state.status==='current'){
+      const claim=/^- PR checks: (PENDING|UNVERIFIED)\r?$/m.exec(state.block)?.[1]
+      if(claim)flags.push('The managed section still reports '+claim+'. Compare required checks on this exact head and report stale text separately from failures. Do not edit.')
+      if(/^- (?:Live check pending: |(?:PENDING|FAIL|BLOCKED|SKIP) \| [^|\n]+ \| )/m.test(state.block)){
+        flags.push('Verify post-merge results on the deployed revision. Separate observed failures from unrun checks. A green release alone cannot prove live behavior.')
+        if(azureURL(facts.url) && facts.completionOptions?.transitionWorkItems===true)
+          flags.push('Azure transitionWorkItems can close linked tickets before live verification. Check the project’s explicit merge rule and current evidence. Do not change any state.')
+      }
+    }
     try{
       const root=process.cwd(),remote=prRemote(root,facts.url)
       if(!remote || git(root,'rev-parse','--verify','refs/remotes/'+remote+'/'+facts.base)!==base)throw Error()
