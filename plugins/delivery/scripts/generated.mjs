@@ -148,6 +148,20 @@ function current(p,run){
   snapshot(p,files)
   return changed(p,run,files)
 }
+// A prepared PR body is saved only after checkCommit has matched the commit
+// to this CI round's reviewed tree. A preview or an unchecked commit cannot
+// retire an export. Also handle checkpoints reopened before this support.
+export function keepCheckedCommit(run){
+  const last=run.ci?.history?.at(-1),text=run.publicationText
+  if(!last || last.pr || last.checkedHead || !text?.token || text.token!==last.local?.token ||
+     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(text.head) || !/^[a-f0-9]{64}$/.test(text.payload))return
+  last.checkedHead=text.head
+  if(!run.exportPlan)return
+  last.exportPlan=run.exportPlan
+  last.exportHistory=run.exportHistory
+  delete run.exportHistory
+  delete run.exportPlan
+}
 export function planExport(p,run,command,paths){
   const roots=paths.filter(path=>path?.startsWith('--protect=')).map(path=>path.slice(10))
   paths=paths.filter(path=>!path?.startsWith('--protect='))
@@ -250,11 +264,17 @@ function validateProof(p,run,actual){
   throw Error('Missing or stale generated export evidence. Stop, reconcile drift and use generate before a fresh project export.')
 }
 export function verifyGenerated(p,run,files,candidate){
+  keepCheckedCommit(run)
   if(run.exportFailure)throw Error('Export declaration failed. Correct the paths and run generate successfully before verification.')
   if(!p.git || !run.protectedPaths?.length)return
   const actual=changed(p,run,files)
   const names=Object.keys(actual)
-  const base=run.ci?.previousPR?.head??run.baseline?.head
+  const checked=run.ci?.history?.findLast(entry=>entry.pr || entry.checkedHead)?.checkedHead
+  if(checked && checked!==candidate.head){
+    try{git(p.root,'merge-base','--is-ancestor',checked,candidate.head)}
+    catch{throw Error('The verified export commit is no longer on this branch. Reconcile the reviewed history before verification.')}
+  }
+  const base=checked??run.ci?.previousPR?.head??run.baseline?.head
   if(base && base!==candidate.head &&
     git(p.root,'diff','--name-only','--no-renames','-z',base,candidate.head,'--').split('\0').some(path=>covered(run,path)))
     throw Error('Generated files were committed before verification. Check the original export and branch.')

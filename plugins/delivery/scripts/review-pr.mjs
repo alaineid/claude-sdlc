@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {brief,operations,reviewerFiles} from './review-context.mjs'
 import {git} from './store.mjs'
-import {prRemote} from './pr-remote.mjs'
-import {readFacts,inspectBody} from './pr-state.mjs'
+import {azureURL,prRemote} from './pr-remote.mjs'
+import {azureLimit,readFacts,inspectBody} from './pr-state.mjs'
 import {overlaps} from './overlap.mjs'
 import {complexityAdvice,newPublicAPI,specialists,inputScope} from './policy.mjs'
 
@@ -44,6 +44,8 @@ export function reviewPlan(base,head,risk,domains,...extra){
     if(facts.head!==head || !/^[\w][\w./+-]*$/.test(facts.base) || facts.target!==base)
       throw Error('PR head, target or branch differs from this review. Refresh the snapshot.')
     const state=inspectBody(facts.body,head)
+    if(facts.body.length>azureLimit && azureURL(facts.url))
+      flags.push('Azure DevOps description exceeds '+azureLimit+' characters. Verify the full host text before any update.')
     if(state.status!=='current')flags.push(state.status==='unmanaged'?'PR verification is unmanaged. Verify PR test claims against the latest head.':
       'PR verification block is '+state.status+'. Compare test counts, retired checks and the latest commit.')
     try{
@@ -62,7 +64,7 @@ export function reviewPlan(base,head,risk,domains,...extra){
       prompt:'Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(guide)+
         '\nStandalone read-only PR '+scope+'. Target '+base+', source '+head+
         '. Use only the supplied snapshot and verified context. Report concrete introduced defects with file:line, impact and a reproducing check. Flag gaps. No edits or external actions. '+inputScope+' '+operations+
-        '\nValidate PR claims against the exact diff and supplied evidence. Separate required CI from live deployment and local passes. Report any missing proof. Consolidate related documentation corrections in the same file with one check per finding. Check acceptance coverage for each criterion before assessing existing suite results. For each generated output check producer evidence and complete paired outputs. Use existing browser and test evidence only. Never start a server or test. Report missing evidence. Return one verdict immediately when done. Never wait for another assignment.'+
+        '\nValidate PR claims against the exact diff and supplied evidence. Separate required CI from live deployment and local passes. Report any missing proof. Consolidate related documentation corrections in the same file with one check per finding. Check acceptance coverage for each criterion before assessing existing suite results. For each generated output check producer evidence and complete paired outputs. For a reopened review, verify the previously checked commit and any later export changes against the current head. Use existing browser and test evidence only. Never start a server or test. Report missing evidence. Return one verdict immediately when done. Never wait for another assignment.'+
         (flags.length?' '+flags.join(' '):'')+
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}
   })

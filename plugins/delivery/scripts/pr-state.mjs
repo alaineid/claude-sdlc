@@ -10,6 +10,8 @@ const full=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const start='<!-- delivery:verification '
 const end='<!-- /delivery:verification -->'
 const clean=text=>text.replaceAll('\r\n','\n')
+// Azure DevOps refuses a longer PR description.
+export const azureLimit=4000
 
 export function readFacts(path){
   check(typeof path==='string' && isAbsolute(path),'Use an absolute path to a private JSON snapshot of the live PR.')
@@ -61,7 +63,7 @@ export function refresh(run,facts){
     return {...result,status:'manual',reason:current.status,section:local,
       next:'Unverified. Preserve human edits and reconcile manually. Include the complete section, then re-read and require pr-sync verified.'}
   const body=facts.body.replace(current.block,()=>local)
-  if(pr.host==='azure' && body.length>4000)return {...result,status:'manual',reason:'Azure description length',section:local}
+  if(pr.host==='azure' && body.length>azureLimit)return {...result,status:'manual',reason:'Azure description length',section:local}
   return {...result,status:'update',body,before:hash(facts.body),
     next:'Confirm the same PR, source and unchanged body before the authorized edit. Read back and run pr-sync again.'}
 }

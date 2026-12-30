@@ -1,6 +1,6 @@
 {
   "name": "delivery",
-  "version": "1.11.13",
+  "version": "1.11.14",
   "description": "Build features with /build-feature, repair defects with /fix-bug and inspect pull requests with /review-pr. Same-session agents use model and effort settings matched to the task.",
   "author": {
     "name": "Alain Eid"

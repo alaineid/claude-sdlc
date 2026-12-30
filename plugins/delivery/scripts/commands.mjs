@@ -41,7 +41,7 @@ const syntax={
   extend:'<id> <path|anchor|fix|check>',
   resolved:'<id> <current F id> <one observation per item...>',
   postcheck:'<id> <kind> <name> <R keys> <scope> [--expect-rejection] [--retry] --session=<session>',
-  prepublish:'<id> <candidate> <approvers> <one evidence row per R...>',
+  prepublish:'<id> <candidate> <approvers> <one evidence row per R...> [--pr-remote=<name>]',
   'pr-agent':'<id>',
   'pr-text':'<id> <--agent, --fallback=unavailable, --fallback=invalid or quoted PR-ORDER preview> [--template=<absolute file>]',
   'pr-sync':'<id> <absolute PR facts JSON path>',
@@ -52,7 +52,7 @@ const syntax={
   postresult:'<id> <kind> <attempt> <source SHA> <merge SHA> <status> <reference> <observation> --session=<session>',
   reopen:'<id> <reason> [path|anchor|fix|check ...]',
   'ci-result':'<id> <head> <PR URL> <base> <name|status|reference ...>',
-  finish:'<id> <candidate or verified PR head> <approvers> <evidence rows...>'
+  finish:'<id> <candidate or verified PR head> <approvers> <evidence rows...> [--pr-remote=<name>]'
 }
 export function help(key){
   return key && Object.hasOwn(syntax,key)?{usage:'run.mjs '+key+' '+syntax[key]}:

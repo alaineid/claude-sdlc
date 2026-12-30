@@ -1,8 +1,9 @@
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
-import {hash,revision} from './store.mjs'
+import {git,hash,revision} from './store.mjs'
 import {prepareFile,insertSection} from './pr-file.mjs'
-import {section} from './pr-state.mjs'
+import {azureLimit,section} from './pr-state.mjs'
+import {onAzure} from './pr-remote.mjs'
 import {checkCommit} from './tree.mjs'
 
 export function canPrepare(run){
@@ -27,6 +28,26 @@ function facts(run,summary={}){
   const data={token:run.candidate?.token,title:run.goal,rows,checks,previous:run.ci?.previousPR?.head}
   return {...data,id:hash(JSON.stringify([run.id,data])).slice(0,16)}
 }
+function claims(data,keys){
+  const rows=new Map(data.rows)
+  return ['## Changes and verification',...keys.map(k=>'- '+k+' | '+rows.get(k)),'','## Checks and remaining work',...data.checks.map(s=>'- '+s)]
+}
+// Refuse too long a section while the evidence rows can still be shortened.
+export function requireLength(p,run,summarize,remote){
+  if(!p.git || !canPrepare(run) || run.pr)return
+  let azure
+  if(remote!==undefined){
+    if(run.ci?.previousPR)throw Error('Use the original linked PR for this update. Omit --pr-remote.')
+    azure=onAzure(p.root,run,remote)
+    run.prRemote=remote
+  }
+  const data=facts(run,summarize())
+  if(!data?.rows.length)return
+  const width=run.candidate?.head?.length??(git(p.root,'rev-parse','--show-object-format')==='sha256'?64:40)
+  const size=section(claims(data,data.rows.map(([k])=>k)).join('\n'),'0'.repeat(width)).length
+  if(size>azureLimit && (azure??onAzure(p.root,run)))throw Error('The verification section would be '+size+' characters. Azure DevOps allows '+azureLimit+
+    ' for the whole PR description. Shorten the evidence rows and leave room for the summary, then repeat this command.')
+}
 export function prText(run,summary,order){
   const data=facts(run,summary)
   if(!data?.rows.length)throw Error('Require a publishable, signed candidate before preparing PR text.')
@@ -34,7 +55,7 @@ export function prText(run,summary,order){
   const rows=new Map(data.rows)
   if(tag!=='PR-ORDER'||id!==data.id||keys.length!==rows.size||new Set(keys).size!==keys.length||keys.some(k=>!rows.has(k)))
     throw Error('Invalid or stale PR claims. Use the current prPreparation.order unchanged as the fallback.')
-  const lines=['## Changes and verification',...keys.map(k=>'- '+k+' | '+rows.get(k)),'','## Checks and remaining work',...data.checks.map(s=>'- '+s)]
+  const lines=claims(data,keys)
   // Flag unsafe host directives rather than silently changing the meaning.
   if([data.title,...lines].some(s=>/[\x00-\x1f]|(?:^|\s)@[\w-]+|\b(?:fix(?:es|ed)?|resolv(?:e[sd]?|ed)|clos(?:e[sd]?|ed))\s+(?:AB)?#\d+|##vso\[|<!--/i.test(s)))
     throw Error('Review the verified facts manually. Remove mentions and completion directives before publication.')
@@ -73,11 +94,13 @@ export function renderPublication(p,run,summary,agents,choice,template){
   const {head,branch}=revision(p)
   if(!head || branch!==run.candidate.branch)throw Error('Render the final text on the committed task branch.')
   if(run.ci?.tree)checkCommit(p,run,run.ci.tree,head)
+  const block=section(preview.body,head),body=insertSection(template,block)
+  if(body.length>azureLimit && onAzure(p.root,run))throw Error('The PR description is '+body.length+' characters. Azure DevOps allows '+azureLimit+
+    '. The verification section takes '+block.length+'. Shorten the template and run pr-text again.')
   const old=run.publicationText
   const same=old?.head===head && old.token===preview.candidate
   run.publicationText={head,token:preview.candidate,session:run.session,text:preview.body,
     previous:same?old.previous:old?.confirmed,via:fallback?choice.slice(11):worker.agent}
-  const body=insertSection(template,section(preview.body,head))
   return {...preview,prepared:true,head,via:run.publicationText.via,body,...prepareFile(p,run,body),
     next:'Use --body-file with the absolute bodyFile unchanged where supported, including on retry. Otherwise send its exact contents as data. Check for an existing PR first. Require pr-sync verified after readback.'}
 }

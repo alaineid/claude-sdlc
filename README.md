@@ -38,6 +38,12 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.14
+
+`/build-feature` and `/fix-bug` check the Azure DevOps 4,000-character limit before publication and again with the complete template. On mixed hosts append `--pr-remote=<name>` to prepublish or local-policy finish to select the verified PR destination. An existing PR keeps its host. Shorten the affected wording and retry the same step without discarding checks.
+
+A reopened review can reuse the export baseline from the commit already matched to the approved tree by pr-text, even if PR creation failed. New outputs still need proof. `/review-pr` flags oversized Azure descriptions and checks export evidence read-only.
+
 ## Delivery 1.11.13
 
 For `/build-feature` and `/fix-bug`, the tester runs the schedule command just before starting background tests. Each returned batch holds its slots for 30 seconds. Launching transfers the hold to that exact gate attempt. Reports only preview capacity. Expired holds free their slots without spending a test attempt. `/review-pr` stays read-only and never books slots.

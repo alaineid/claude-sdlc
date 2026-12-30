@@ -9,6 +9,7 @@ import {planRepairs} from './repairs.mjs'
 import {ready,link} from './lifecycle.mjs'
 import {recheck} from './checks.mjs'
 import {ciPrompt} from './ci-handoff.mjs'
+import {keepCheckedCommit} from './generated.mjs'
 
 const requireValue=(ok,message)=>{if(!ok)throw Error(message)}
 export function inPublication(run){
@@ -153,7 +154,7 @@ export function reopen(run,reason,items){
       delete run.exportHistory
       delete run.exportPlan
     }
-  }
+  }else keepCheckedCommit(run)
   delete run.pr
   delete ci.tree
   delete ci.local

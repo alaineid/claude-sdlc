@@ -5,7 +5,7 @@ import {results,annotate} from './reporting.mjs'
 import {delegate,missingWorker} from './delegation.mjs'
 import {implementing,pendingFollowup,clearFollowup} from '../hooks/invocation.mjs'
 import {dispatch} from './dispatch.mjs'
-import {planExport,detectProtected,protect} from './generated.mjs'
+import {planExport,detectProtected,protect,keepCheckedCommit} from './generated.mjs'
 import {brief,reviewEvidence,operational,operationalPlan,reconcileGap,requireOperations} from './review-context.mjs'
 import {initialBase,preview,confirm} from './bootstrap.mjs'
 import {configure,detectTests,testInvocation} from './test-policy.mjs'
@@ -16,7 +16,7 @@ import {liveKeys,missingSources,pendingReceipts,recordAcceptance,recordReceipt,r
 import {holdPush,requirePushPass} from './push-condition.mjs'
 import {handoff} from './handoff.mjs'
 import {active,load,project,revision,save,snapshot,hash,usage} from './store.mjs'
-import {prPreparation,renderPublication} from './pr-assistant.mjs'
+import {prPreparation,renderPublication,requireLength} from './pr-assistant.mjs'
 import {prepareFile} from './pr-file.mjs'
 import {readFacts,refresh,completion} from './pr-state.mjs'
 import {prRemote} from './pr-remote.mjs'
@@ -268,6 +268,7 @@ function main([op,...args]) {
     requireValue(!v && run.phase!=='review','Record protected paths and export plans before freezing.')
     if(op==='protect')protect(run,[arg,...rest])
     else {
+      keepCheckedCommit(run)
       const proposed={...run}
       try{planExport(p,proposed,arg,rest)}
       catch(error){
@@ -531,6 +532,9 @@ function main([op,...args]) {
     requireValue(!v?.hold,'Confirmed blocker. Collect feedback and revise.')
     requireValue(!Object.values(run.deferrals??{}).some(item=>item.status!=='approved'),'Pending deferral requires explicit user approval or withdrawal')
     const [approvals,...rows]=rest
+    const remote=rows.at(-1)?.startsWith('--pr-remote=')?rows.pop().slice(12):undefined
+    if(remote!==undefined)requireValue(p.git && (publish || !run.ci) && ['pr','default'].includes(run.scope),
+      'Select a PR remote only for a publishable Git candidate.')
     const passed=new Set(approvals?.split(','))
     requireValue(run.required.every(role=>passed.has(role)),'Missing independent pass or review approval')
     requireValue(rows.length===run.criteria.length,'One evidence row per requirement is required')
@@ -562,6 +566,7 @@ function main([op,...args]) {
       stage(run,'complete',Date.parse(run.completed))
       delete run.manifest
     }
+    if(publish || !run.ci)requireLength(p,run,()=>results(p,run,tester),remote)
   } else throw Error('Expected start, resume, coverage, dispatch, design, baseline, protect, generate, dependency, bootstrap, bootstrap-confirm, agreement, disposition, source, acceptance, receipt, handoff, push-hold, policy, prepublish, ci-result, reopen, ticket, add, note, stage, implement, gates, requires, verify, hold, revise, extend, resolved, retarget, defer, withdraw, final, rebind, retry, finish, report, link, monitor, postcheck, postresult or sync')
   save(p,run)
   // Local releases still wait for finish. CI releases are already published.

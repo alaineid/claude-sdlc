@@ -42,6 +42,33 @@ export function repository(value,config){
   }catch{return}
 }
 
+export function azureURL(url){
+  const repo=typeof url==='string' && repository(url.replace(/\/pullrequest\/[1-9]\d*$/i,''))
+  return !!repo && /^(?:dev\.azure\.com|[\w-]+\.visualstudio\.com)\//.test(repo)
+}
+
+// Identify the destination without contacting any host. An existing PR takes
+// precedence over Git defaults, which can point at a mirror or fork.
+export function onAzure(root,run={},selected=run.prRemote){
+  const linked=run.pr??run.ci?.previousPR
+  if(linked)return linked.host==='azure' || azureURL(linked.url)
+  const names=git(root,'remote').split('\n').filter(Boolean)
+  const branch=run.candidate?.branch
+  const configured=key=>{
+    try{return git(root,'config','--get',key)}catch{return undefined}
+  }
+  const preferred=selected??(branch && configured('branch.'+branch+'.pushRemote'))??
+    configured('remote.pushDefault')??(branch && configured('branch.'+branch+'.remote'))
+  if(selected!==undefined && (!names.includes(selected)||!/^[\w][\w./-]*$/.test(selected)))
+    throw Error('Use --pr-remote=<name> with the verified PR destination from git remote.')
+  const remote=names.includes(preferred)?preferred:names.includes('origin')?'origin':undefined
+  const targets=(remote?[remote]:names).flatMap(name=>
+    git(root,'remote','get-url','--push','--all','--',name).split('\n').map(azureURL))
+  if(targets.includes(true)&&targets.includes(false))
+    throw Error('Ambiguous Azure PR destination. Specify a single verified --pr-remote=<name> before publishing.')
+  return targets.includes(true)
+}
+
 export function prRemote(root,url,pinned,read=(...args)=>git(root,...args)){
   if(!/^https:\/\//i.test(url))return
   const source=url.replace(/\/(?:pull|pullrequest|-\/merge_requests)\/[1-9]\d*$/i,'')
