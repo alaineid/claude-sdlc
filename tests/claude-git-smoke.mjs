@@ -102,8 +102,8 @@ try{
   git('-c','core.fsmonitor=false','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture')
   const commit=git('rev-parse','HEAD')
   git('-c','core.fsmonitor=false','mv','probe.cjs','unpublished.cjs')
-  fileProbe='node "'+join(plugin,'scripts/inspect.mjs')+'" files '+commit
-  for(kind of ['build-feature','fix-bug','review-pr']){
+  async function probe(command){
+    fileProbe='node "'+join(plugin,'scripts/inspect.mjs')+'" '+command
     round=0
     toolResult=undefined
     const check=promisify(execFile)('claude',['--session-id',randomUUID(),'--plugin-dir',plugin,'--strict-mcp-config',
@@ -115,11 +115,18 @@ try{
     await check
     assert.ok(toolResult && !toolResult.is_error,JSON.stringify(toolResult))
     const output=typeof toolResult.content==='string'?toolResult.content:toolResult.content.map(b=>b.text).join('')
-    const paths=JSON.parse(output)
+    return JSON.parse(output)
+  }
+  for(kind of ['build-feature','fix-bug','review-pr']){
+    const paths=await probe('files '+commit)
     assert.equal(paths.commit,commit)
     assert.deepEqual(paths.paths,['probe.cjs'])
     assert.equal(git('-c','core.fsmonitor=false','ls-files'),'unpublished.cjs')
     console.log(kind,'verified committed paths with restricted tool permissions')
+    const guides=await probe('docs "pr-facts"')
+    assert.ok(guides.matches.some(s=>s.startsWith('skills/review-pr/SKILL.md:')&&s.includes('pr-facts')))
+    assert.deepEqual(await probe('search "'+plugin+'" "pr-facts" "*.md"'),guides)
+    console.log(kind,'verified isolated documentation search with restricted tool permissions')
   }
 }finally{
   server.close()

@@ -1,12 +1,12 @@
 // Bounded local inspection. Never run user shell text or load repository code.
 import {execFileSync} from 'node:child_process'
-import {realpathSync,statSync} from 'node:fs'
+import {closeSync,constants,fstatSync,openSync,readSync,realpathSync,statSync} from 'node:fs'
 import {isAbsolute,relative,resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {nativeFilter} from '../hooks/globs.mjs'
 import {project} from './store.mjs'
 
-const committedPaths='Use the verified diff for changed paths. Skip git ls-tree. For other paths at a commit, use inspect.mjs files <full-sha> only when needed.'
+const committedPaths='Use the verified diff for changed paths. Skip git ls-tree. For other paths at a commit, use inspect.mjs files <full-sha> only when needed. Search checkout-relative paths only. For Delivery guides use inspect.mjs docs <literal>.'
 export const checkoutAdvice='Use one command per Bash call. For authorized local status, branch, head and upstream use node '+JSON.stringify(fileURLToPath(import.meta.url))+' checkout once. Use separate host reads for PR revisions. Avoid branch listings, redundant -C, --git-dir and chains. Run timing separately. '+committedPaths
 export const readAdvice='Use git -c core.fsmonitor=false in the same checkout without -C. One command per call. Skip branch listings. '+committedPaths+' Check paths first. If Grep or Glob is absent use node '+JSON.stringify(fileURLToPath(import.meta.url))+' paths <relative...> or search <dir> <text> "*.ts" from root. Quote every filter, e.g. --include="*.cs". For timestamps use inspect.mjs stat <relative...> instead of stat -f or ls -lT.'
 
@@ -88,7 +88,52 @@ function files(root,args){
   }
 }
 
+// Only shipped Markdown can be searched outside the checkout. Ignore caller
+// paths, environment overrides and links, including linked parent directories.
+const pluginRoot=resolve(fileURLToPath(new URL('../',import.meta.url)))
+const guides=[
+  'README.md','workflow.md','publication.md','tracking.md','lifecycle.md','ci.md','ci-watch.md',
+  ...['build-feature','fix-bug','review-pr'].map(name=>'skills/'+name+'/SKILL.md'),
+  ...['README','debugging','design','pr','review','verification'].map(name=>'superpowers/'+name+'.md'),
+  ...['analyst','architect','compatibility-reviewer','correctness-reviewer','data-reviewer','developer',
+    'diagnostician','performance-reviewer','pr-assistant','reviewer','security-reviewer','tester','ui-reviewer']
+    .map(name=>'agents/'+name+'.md')
+]
+function docs(term){
+  if(!term || term.length>200 || /[\x00-\x1f]/.test(term))throw Error('Use docs <literal> with 1 to 200 characters.')
+  const matches=[]
+  let truncated=false
+  for(const name of guides){
+    const file=resolve(pluginRoot,name)
+    let fd
+    try{
+      if(realpathSync(file)!==file){truncated=true;continue}
+      fd=openSync(file,constants.O_RDONLY|constants.O_NONBLOCK|constants.O_NOFOLLOW)
+      const stat=fstatSync(fd)
+      if(!stat.isFile()||stat.size>262144){truncated=true;continue}
+      const data=Buffer.alloc(stat.size)
+      if(readSync(fd,data,0,data.length,0)!==data.length){truncated=true;continue}
+      for(const [i,line] of data.toString('utf8').split('\n').entries()){
+        const at=line.indexOf(term)
+        if(at<0)continue
+        if(matches.length===40)return {matches,truncated:true}
+        const prefix=name+':'+(i+1)+':'
+        const width=300-prefix.length
+        const start=Math.max(0,at-Math.min(40,width-term.length))
+        matches.push(prefix+line.slice(start,start+width))
+        if(line.length>width)truncated=true
+      }
+    }catch{truncated=true}
+    finally{if(fd!==undefined)closeSync(fd)}
+  }
+  return {matches,truncated}
+}
+
 function inspect(op,...args){
+  if(op==='docs' && args.length===1)return docs(args[0])
+  // Accept the old invocation only for this exact installation and Markdown.
+  if(op==='search' && (args[0]===pluginRoot||args[0]===pluginRoot+'/') &&
+      args.length===3 && args[2]==='*.md')return docs(args[1])
   const {root,git}=project(process.cwd())
   if(op==='files'){
     if(!git)throw Error('Use files in the intended repository.')

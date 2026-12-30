@@ -38,6 +38,12 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.13
+
+For `/build-feature` and `/fix-bug`, the tester runs the schedule command just before starting background tests. Each returned batch holds its slots for 30 seconds. Launching transfers the hold to that exact gate attempt. Reports only preview capacity. Expired holds free their slots without spending a test attempt. `/review-pr` stays read-only and never books slots.
+
+All three commands can locate instructions with `node "${CLAUDE_PLUGIN_ROOT}/scripts/inspect.mjs" docs '<literal>'`. The helper searches only the bundled Markdown guides, with at most 40 matching lines. Project searches still require checkout-relative paths. The previous Markdown lookup at the exact plugin root also uses the guide search.
+
 ## Delivery 1.11.12
 
 All three commands reuse the verified diff for changed paths. When other paths at a specific revision matter, `node "${CLAUDE_PLUGIN_ROOT}/scripts/inspect.mjs" files <full-sha> [directory] [--offset=N]` returns up to 40 committed paths per page. Follow `nextOffset` for additional pages. The helper compares the exact local commit with an empty Git tree without writing objects, changing the index or fetching. Missing or oversized data requires a narrower scope or an authorized read at the same host revision.

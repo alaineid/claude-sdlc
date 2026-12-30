@@ -110,7 +110,7 @@ export function dispatch(p,run,role,risk,task,...options){
     const {pending,keep,schedule}=testerPlan(run,checks(p,run,agents??usage(p,run.id)),supplied)
     for(const {id,command,launch} of pending)if(command)
       body.push(id+' launch: '+(launch??command))
-    if(schedule?.command)body.push('Capacity probe for background suites only. Use this exact command. Run foreground gates separately. Collect active results before --wait. No gate retry for capacity.\n'+schedule.command)
+    if(schedule?.command)body.push('Before background suites run this exact command yourself. Its batch holds slots for 30 seconds. Launch those gates immediately. Repeat for pending IDs after collecting results. Append --wait if none fit. No gate retry for capacity. Foreground gates need no slots.\n'+schedule.command)
     body.push('Pending gates: '+(pending.map(g=>g.id+(g.run_in_background?' (run_in_background=true)':'')).join(', ')||'none')+
       '. Already reserved or retained: '+(keep.join(', ')||'none')+'. No additional test commands or focused reruns. Report any gap.')
   }

@@ -60,8 +60,8 @@ function gitRead(args,head,root,final=false){
   return false
 }
 
-// Narrow pre-publication evidence exception only. Does not reserve a gate
-// or change the post-publication CI allowlist.
+// The scheduler may hold capacity. It cannot launch a test, reserve a gate
+// attempt or change the post-publication CI allowlist.
 export function capacityRead(run,command){
   const [node,file,id,session,...keys]=words(command)
   if(node!=='node'||file!==fileURLToPath(new URL('../scripts/schedule.mjs',import.meta.url))||

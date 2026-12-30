@@ -215,6 +215,8 @@ async function workPolicy(event){
     }
     const isolated=!run && (reviewing(event) || implementing(event))
     if(!run && !isolated)return fallback
+    if(bash && /^\s*node\s+(?:"[^"]*\/schedule\.mjs"|'[^']*\/schedule\.mjs'|\S*\/schedule\.mjs)\s/.test(tool_input.command) && reviewing(event))
+      return 'Standalone PR review is read-only. Never reserve test capacity or start suites.'
     if(bash)scopeShell(session_id,p.root)
     if(bash){
       const problem=fetchProblem(tool_input.command) || monitorProblem(tool_input.command,cwd) || commandProblem(tool_input.command,cwd,shell)

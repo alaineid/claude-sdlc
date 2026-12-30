@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {writeFileSync,utimesSync,readdirSync} from 'node:fs'
+import {writeFileSync,utimesSync,readdirSync,readFileSync} from 'node:fs'
 import {spawn,spawnSync} from 'node:child_process'
 import {weight} from '../plugins/delivery/scripts/schedule.mjs'
 import {fixture,session,plugin} from './delivery-fixture.mjs'
@@ -43,7 +43,15 @@ function competing(t,kind,home,limit=2){
     assert.equal(res.status,0,res.stderr)
     return res
   }
-  return {...f,invoke,wait}
+  function schedule(...keys){
+    return new Promise((resolve,reject)=>{
+      const proc=spawn(process.execPath,[plugin+'scripts/schedule.mjs',f.start.id,session,...keys],opts)
+      let output=''
+      proc.stdout.on('data',s=>output+=s)
+      proc.once('close',code=>code?reject(Error('scheduler exit '+code)):resolve(JSON.parse(output)))
+    })
+  }
+  return {...f,invoke,wait,schedule}
 }
 test('two different commands and worktrees atomically share one capacity pool without sharing gate evidence',async t=>{
   const home=fixture(t,'fix-bug').cwd
@@ -117,4 +125,46 @@ test('two smaller suites share capacity, a third waits for the first terminal jo
   assert.equal(c.run('report').checks.gates[0].attempts,0)
   assert.equal(c.invoke('preflight'),undefined)
   assert.equal(JSON.parse(b.wait().stdout).batch.length,0)
+})
+
+test('simultaneous testers cannot both acquire the same batch between scheduling and launch',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const pair=['build-feature','fix-bug'].map(kind=>competing(t,kind,home))
+  const result=await Promise.all(pair.map(f=>f.schedule('G1')))
+  assert.equal(result.filter(x=>x.ready).length,1)
+  const winner=pair[result.findIndex(x=>x.ready)],other=pair.find(f=>f!==winner)
+  assert.match(other.invoke('preflight'),/capacity busy/)
+  assert.equal(winner.run('report').checks.gates[0].attempts,0)
+  assert.equal(other.run('report').checks.gates[0].attempts,0)
+  assert.deepEqual((await winner.schedule('G1','G1')).batch,['G1'])
+  assert.equal(winner.invoke('preflight'),undefined)
+  assert.deepEqual((await winner.schedule('G1')).batch,[])
+  assert.equal((await other.schedule('G1')).free,0)
+  const path=join(home,'held-job.output')
+  writeFileSync(path,'running\n')
+  winner.invoke('gate-output',{tool_response:{backgroundTaskId:'held-job',backgroundOutputPath:path}})
+  const waiting=other.schedule('G1','--wait')
+  setTimeout(()=>writeFileSync(path,'done\n[exited with code 0]\n'),400)
+  assert.deepEqual((await waiting).batch,['G1'])
+  assert.equal(other.invoke('preflight'),undefined)
+  for(const f of pair)assert.equal(f.run('report').checks.gates[0].attempts,1)
+})
+
+test('capacity holds expire quickly, do not leak commands and cannot be reclaimed by a stale owner',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const a=competing(t,'fix-bug',home),b=competing(t,'build-feature',home)
+  assert.equal((await a.schedule('G1')).ready,true)
+  const slots=join(home,'.claude/delivery-v1/test-slots')
+  const names=readdirSync(slots)
+  assert.equal(names.length,1)
+  const file=join(slots,names[0])
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{weight:2,hold:true})
+  const old=new Date(Date.now()-35000)
+  utimesSync(file,old,old)
+  assert.equal((await b.schedule('G1')).ready,true)
+  assert.match(a.invoke('preflight'),/capacity busy/)
+  assert.equal(b.invoke('preflight'),undefined)
+  b.invoke('gate-output',{hook_event_name:'PostToolUseFailure',error:'denied'})
+  assert.equal((await a.schedule('G1')).ready,true)
+  assert.equal(a.invoke('preflight'),undefined)
 })

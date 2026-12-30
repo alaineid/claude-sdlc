@@ -41,7 +41,14 @@ function locked(fn){
   }
   try{return fn()}finally{if(readFileSync(lock,'utf8')===key)unlinkSync(lock)}
 }
-function available(clean){
+// A scheduler hold is short lived and carries no test verdict. The filename
+// binds it to one exact attempt. Older schedulers also count its weight.
+const holdMs=30000
+function holdFile(run,index){
+  const {batch,attempts}=run.verification
+  return fileFor(run,['hold',run.session,run.candidate.token,batch,index,run.work.gates[index],attempts[index]])
+}
+function available(clean,holds){
   let free=capacity
   if(!existsSync(dir))return free
   if(!lstatSync(dir).isDirectory())throw Error('Unsafe schedule directory')
@@ -55,9 +62,13 @@ function available(clean){
       const state=taskState(item)
       // A lost launch and an orphaned native job have different timeouts.
       const age=Date.now()-Math.max(stat.mtimeMs,state.mtime??0)
-      if(state.status==='ended'||age>(item.taskId?7200000:120000)){
+      if(state.status==='ended'||age>(item.hold?holdMs:item.taskId?7200000:120000)){
         if(clean)unlinkSync(file)
-      }else free-=Number.isInteger(item.weight)?item.weight:capacity
+      }else{
+        const weight=Number.isInteger(item.weight)&&item.weight>0?item.weight:capacity
+        free-=weight
+        if(item.hold===true&&!item.taskId)holds.add(file)
+      }
     }catch(e){if(e.code!=='ENOENT')throw e}
   }
   return Math.max(0,free)
@@ -68,14 +79,22 @@ export function scheduleCommand(run,indexes){
   if(/["$\x60\\\r\n]/.test(path)||!/^\w[\w-]*$/.test(run.session))return
   return 'node '+JSON.stringify(path)+' '+run.id+' '+run.session+' '+indexes.map(i=>'G'+(i+1)).join(' ')
 }
+// Reports are previews. Only the explicit tester command calls planBatch
+// with acquire=true, under the same lock as launch and settlement.
 export function schedule(run,indexes){
+  return planBatch(run,indexes,false)
+}
+function planBatch(run,indexes,acquire){
   if(!run.coordinated||!indexes.length)return
-  const free=available(false),batch=[],waiting=[]
+  const holds=new Set(),batch=[],waiting=[]
+  const free=available(acquire,holds)
   let remaining=free
   for(const i of indexes){
-    const cost=slots(run,i)
-    if(cost<=remaining){batch.push('G'+(i+1));remaining-=cost}
-    else waiting.push('G'+(i+1))
+    const cost=slots(run,i),file=holdFile(run,i),owned=holds.has(file)
+    if(!owned && cost>remaining){waiting.push('G'+(i+1));continue}
+    if(!owned)remaining-=cost
+    if(acquire)write(file,{weight:cost,hold:true})
+    batch.push('G'+(i+1))
   }
   return {capacity,free,batch,waiting,ready:waiting.length===0}
 }
@@ -85,13 +104,18 @@ function write(file,item){
   writeFileSync(tmp,JSON.stringify(item),{flag:'wx',mode:0o600})
   renameSync(tmp,file)
 }
-export function claim(run,index,key){
-  if(!run.coordinated)return
+export function claim(run,index,key,gate){
   return locked(()=>{
-    const cost=slots(run,index),file=fileFor(run,key)
-    if(available(true)<cost||existsSync(file))
+    const cost=slots(run,index),file=fileFor(run,key),hold=holdFile(run,index)
+    const holds=new Set(),free=available(true,holds)
+    if((!holds.has(hold)&&free<cost)||existsSync(file))
       return 'Test capacity busy. No attempt spent. Wait with schedule.mjs for G'+(index+1)+' and launch only pending gates in batch.'
+    // Publish the real gate receipt before releasing the pool lock so a
+    // concurrent scheduler cannot reserve the same pending attempt again.
+    if(holds.has(hold))unlinkSync(hold)
     write(file,{weight:cost})
+    try{writeFileSync(gate,key,{flag:'wx',mode:0o600})}
+    catch(error){unlinkSync(file);throw error}
   })
 }
 export function settle(run,key,output){
@@ -115,11 +139,13 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
     let plan
     do{
       const run=load(p,id)
-      if(!indexes.length||run.session!==session||run.phase!=='review'||!run.coordinated||
+      if(!indexes.length||!['build-feature','fix-bug'].includes(run.kind)||run.session!==session||run.phase!=='review'||!run.coordinated||
         !run.verification?.final||run.verification.hold||!run.suiteCapture||indexes.some(i=>i<0||!run.work.gates[i]))
         throw Error('Supply the active session and registered final suite IDs.')
-      const pending=indexes.filter(i=>run.work.capture?.[i]&&!run.verification.passed?.includes('G'+(i+1))&&!existsSync(reservation(p,run,i)))
-      plan=schedule(run,pending)??{ready:true,batch:[],waiting:[]}
+      plan=locked(()=>{
+        const pending=indexes.filter(i=>run.work.capture?.[i]&&!run.verification.passed?.includes('G'+(i+1))&&!existsSync(reservation(p,run,i)))
+        return planBatch(run,pending,true)??{ready:true,batch:[],waiting:[]}
+      })
       if(plan.batch.length||plan.ready||Date.now()>=until)break
       sleep(1200)
     }while(true)

@@ -3,7 +3,7 @@
 import {resolve,relative,delimiter,basename} from 'node:path'
 import {writeFileSync,existsSync,realpathSync,accessSync,statSync,constants} from 'node:fs'
 import {randomBytes} from 'node:crypto'
-import {claim,schedule,scheduleCommand,settle,weight} from './schedule.mjs'
+import {claim,schedule,scheduleCommand,weight} from './schedule.mjs'
 import {hash} from './store.mjs'
 import {gateAliases} from './gate-equivalence.mjs'
 import {discoverInputs,missingInputs,sourceFiles,existingSources,checkSources} from './gate-inputs.mjs'
@@ -170,17 +170,15 @@ export function reserve(p,run,index,event){
   if(existsSync(reservation(p,run,index)))return key+' is already reserved. Read its result. For a failed or denied launch give the coordinator the changed prerequisite for retry.'
   const missing=missingInputs(run,key)?.[key]
   if(missing)return key+' missing prerequisite files: '+missing.map(paths=>paths.join(' or ')).join(', ')+'. Build or obtain the required inputs first. No launch was reserved.'
-  let stamp=''
-  if(captured(run,index)){
-    if(event?.tool_input?.run_in_background!==true || !launchKey(event))
-      return key+' needs native task output. Use Bash with run_in_background=true on the registered command. Wait for completion and read the saved output.'
-    stamp=launchKey(event)
-    const busy=claim(run,index,stamp)
-    if(busy)return busy
-  }
-  try {writeFileSync(reservation(p,run,index),stamp,{flag:'wx',mode:0o600})}
-  catch(error){
-    if(stamp)settle(run,stamp)
+  const gate=reservation(p,run,index)
+  const background=captured(run,index)
+  const stamp=background?launchKey(event):''
+  if(background && (event?.tool_input?.run_in_background!==true || !stamp))
+    return key+' needs native task output. Use Bash with run_in_background=true on the registered command. Wait for completion and read the saved output.'
+  try{
+    if(stamp && run.coordinated)return claim(run,index,stamp,gate)
+    writeFileSync(gate,stamp,{flag:'wx',mode:0o600})
+  }catch(error){
     if(error.code==='EEXIST')return 'G'+(index+1)+' is already reserved. Read its result. For a failed or denied launch give the coordinator the changed prerequisite for retry.'
     throw error
   }
@@ -310,5 +308,5 @@ export function testerPlan(run,current,commands=[]){
   const indexes=pending.filter(g=>g.run_in_background).map(g=>Number(g.id.slice(1))-1)
   const plan=schedule(run,indexes)
   return {candidate:run.candidate.token,checkId:current.checkId,cwd:run.root,pending,keep,
-    schedule:plan && {...plan,command:scheduleCommand(run,indexes)}}
+    schedule:plan && {...plan,preview:true,command:scheduleCommand(run,indexes)}}
 }

@@ -24,7 +24,7 @@ Inspect the shared harness before independent use. Verify its inputs, expected r
 
 Use the supplied Superpowers verification guide. Independently exercise the affected behavior on the current snapshot. Run safe local checks in the requested directory. No source changes, staging, publishing, remote CI triggers, deployments or destructive cleanup. If a command would change tracked inputs, report it before proceeding.
 
-Use testerPlan.pending launch strings and the supplied schedule. Start only pending suites in batch. Collect exits and use the supplied schedule helper for waiting IDs. A capacity wait spends no attempt. Never request retry for it. Return your verdict as soon as checks finish. Never idle for a further assignment.
+The plan is a preview. Immediately before background tests, run the supplied schedule command. Start only returned batch IDs with the testerPlan.pending launch strings within 30 seconds. If delayed, check the schedule again. Collect exits and use the supplied schedule helper for waiting IDs. A capacity wait spends no attempt. Never request retry for it. Return your verdict as soon as checks finish. Never idle for a further assignment.
 
 You are the single owner of full suites. During focused review, run only quick discriminating checks and the affected regression. Return findings promptly. Wait for a final assignment after approvals before broad suites, benchmarks, data sweeps or long browser tours. If the coordinator reports a blocker or the hook pauses verification, launch nothing further. Collect in-flight results and return outstanding checks. Never retry on an obsolete candidate.
 
