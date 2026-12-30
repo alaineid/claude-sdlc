@@ -1,6 +1,7 @@
 // A plan for the frozen candidate, never test evidence or an approval.
 import {liveKeys} from './acceptance.mjs'
 import {hash} from './store.mjs'
+import {boundaryCheck} from './policy.mjs'
 const fingerprint=run=>hash(JSON.stringify([run.candidate?.token,run.criteria,run.work?.gates,run.deferrals,run.acceptance,run.dependencies]))
 export function coverage(run){
   const v=run.verification
@@ -8,7 +9,7 @@ export function coverage(run){
   const rows=v.coverage?.fingerprint===fingerprint(run)?v.coverage.rows:{}
   const missing=run.criteria.map((_,i)=>'R'+(i+1)).filter(key=>!rows[key] && run.deferrals?.[key]?.status!=='approved')
   return {rows,missing,action:missing.length?
-    'Before final use coverage <id> <token> with one quoted R#|test|file and case, R#|gate|G# scenario, R#|ci|build and case or R#|live|scenario per row. Resolve missing cases before running broad suites.':
+    'Before final use coverage <id> <token> with one quoted R#|test|file and case, R#|gate|G# scenario, R#|ci|build and case or R#|live|scenario per row. Resolve missing cases before running broad suites. '+boundaryCheck:
     'Coverage mapped. Independent results still required.'}
 }
 export function mapCoverage(run,values){

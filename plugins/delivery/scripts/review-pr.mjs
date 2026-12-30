@@ -1,12 +1,12 @@
 // Prepare read-only reviewer assignments. No tracker, network or checkpoint access.
 import {readFileSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {brief,operations,reviewerFiles} from './review-context.mjs'
+import {brief,reviewerFiles} from './review-context.mjs'
 import {git} from './store.mjs'
 import {azureURL,prRemote} from './pr-remote.mjs'
 import {azureLimit,readFacts,inspectBody} from './pr-state.mjs'
 import {overlaps} from './overlap.mjs'
-import {complexityAdvice,newPublicAPI,specialists,inputScope} from './policy.mjs'
+import {complexityAdvice,newPublicAPI,specialists,inputScope,boundaryCheck} from './policy.mjs'
 
 const fullSha=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 
@@ -63,8 +63,8 @@ export function reviewPlan(base,head,risk,domains,...extra){
     return {subagent_type:'delivery:'+role,model,effort,description:'PR '+scope,
       prompt:'Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(guide)+
         '\nStandalone read-only PR '+scope+'. Target '+base+', source '+head+
-        '. Use only the supplied snapshot and verified context. Report concrete introduced defects with file:line, impact and a reproducing check. Flag gaps. No edits or external actions. '+inputScope+' '+operations+
-        '\nValidate PR claims against the exact diff and supplied evidence. Separate required CI from live deployment and local passes. Report any missing proof. Consolidate related documentation corrections in the same file with one check per finding. Check acceptance coverage for each criterion before assessing existing suite results. For each generated output check producer evidence and complete paired outputs. For a reopened review, verify the previously checked commit and any later export changes against the current head. Use existing browser and test evidence only. Never start a server or test. Report missing evidence. Return one verdict immediately when done. Never wait for another assignment.'+
+        '. Use only the verified snapshot. No edits, tests, servers or external actions. '+inputScope+' '+boundaryCheck+
+        '\nCheck coverage and PR claims against the exact diff. Separate required CI, live and local proof. Flag gaps. Check operational steps, runner crashes and totals. Verify generated files, paired outputs and drift against producer evidence since any previously checked commit. Use bounded excerpts. Consolidate related docs in the same file. Return one verdict with introduced defects, file:line, impact and a reproducing check per finding.'+
         (flags.length?' '+flags.join(' '):'')+
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}
   })

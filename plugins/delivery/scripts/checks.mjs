@@ -58,7 +58,13 @@ export function registerGate(run,command,key,index=run.work.gates.length){
   w.capture??=[]
   w.aliases[index]=gateAliases(command,run.root)
   w.capture[index]=needsOutput(command)
-  if(run.coordinated)(w.slots??=[])[index]=w.capture[index]?weight(command):0
+  if(run.coordinated){
+    (w.slots??=[])[index]=w.capture[index]?weight(command):0
+    // Only default discovery at the root has a predictable file pool. Reset
+    // the hint on rebind and never store the launch string.
+    if(key===gateId('node --test',run.root))w.nodeDiscovery=index
+    else if(w.nodeDiscovery===index)delete w.nodeDiscovery
+  }
   const parsed=literal(command,run.root,run.root)
   const inputs=discoverInputs(run.root,parsed)
   const id='G'+(index+1)

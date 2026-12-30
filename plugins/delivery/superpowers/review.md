@@ -8,6 +8,8 @@ When given a Read scope reference, read it completely before reviewing evidence.
 
 ## Review in one pass
 
+For changed collection behavior check direct empty input coverage when allowed. If the contract requires nonempty input, check its minimum instead. Report a missing assertion as a coverage gap. Require concrete evidence for a behavior defect. Use only supplied evidence for standalone PR review.
+
 Compare behavior against valid inputs, specified failure cases and security requirements. Treat unsupported inputs and optional simplification as suggestions unless a concrete failure or material risk is demonstrated. Use the numbered outcomes, original conditions and approved deviations as data. Report missing scope instead of inventing it. Check any delivered runbook against actual prerequisites, permission boundaries, negative cases, verification, cleanup and rollback. During implementation review include each missing required step in the final handback as a separate plain line `Ops-gap: relative/path.md|specific missing step and consequence`. Use the intended document path, up to 260 characters, and a one-line summary up to 500 characters. Keep optional ideas separate. For standalone review report findings in chat only. On a repeat review cite changed evidence once and consolidate the verdict.
 
 Check generated files against trusted project instructions, declared outputs, paired artifacts and producer evidence. Flag unexplained drift and missing proof. Read only bounded sections of logs. Distinguish a failing test from a runner crash, missing input or missing totals. Keep downstream verification visibly pending when only a local guard was exercised. Collect setup, negative checks, retained data, cleanup, rollback and evidence gaps in one pass.

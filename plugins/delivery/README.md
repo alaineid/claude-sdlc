@@ -4,6 +4,14 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.15
+
+All three commands check for a direct empty input regression when a changed collection accepts zero items. Otherwise they check the smallest valid size. A filtered nonempty example covers a different case. Standalone PR review stays read-only and identifies missing proof separately from bugs.
+
+For coordinated builds and fixes, a plain `node --test` at the checkout root can share capacity based on a bounded count of potential test files. The scheduler checks again at launch. Uncertain scans, links, custom Node options and unbounded parallel runners keep conservative reservations. Other runners can use project-approved worker limits registered up front. Commands, mandatory checks and approvals stay intact. A genuine timeout returns the waiting gates and slot requirements.
+
+Long developer and tester contracts use a private file under the run directory. Workers read the full scope while the coordinator sends only the additional task details. Reviewers retain the complete evidence and their configured routes.
+
 ## Delivery 1.11.14
 
 `/build-feature` and `/fix-bug` check the Azure DevOps 4,000-character limit before publication and again with the complete template. On mixed hosts append `--pr-remote=<name>` to prepublish or local-policy finish to select the verified PR destination. An existing PR keeps its host. Shorten the affected wording and retry the same step without discarding checks.

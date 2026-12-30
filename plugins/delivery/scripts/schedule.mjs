@@ -4,7 +4,7 @@ import os,{homedir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {randomUUID} from 'node:crypto'
-import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from 'node:fs'
+import {existsSync,lstatSync,mkdirSync,opendirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from 'node:fs'
 import {reservation} from './gate-output.mjs'
 import {hash,load,project} from './store.mjs'
 import {taskState,validTask} from './native-task.mjs'
@@ -20,7 +20,35 @@ export function weight(command){
   // Uncapped parallel runners can already occupy most cores by themselves.
   return /(?:^|\s)(?:node\s+--test|vitest|jest|go\s+test|cargo\s+test)(?:\s|$)/.test(command)?capacity:2
 }
+// Default node --test launches file workers. Count a superset of possible
+// test files, including ignored and untracked ones, without reading contents.
+// Never traverse links or attempt an unbounded walk from a permission hook.
+function nodeSlots(root){
+  let entries=0,count=0,dirs=0
+  const pending=[[root,false]],until=Date.now()+30
+  try{
+    while(pending.length){
+      const [path,inside]=pending.pop()
+      if(++dirs>48 || Date.now()>until || !lstatSync(path).isDirectory())return capacity
+      const dir=opendirSync(path)
+      try{
+        for(let item;(item=dir.readSync());){
+          if(++entries>512 || Date.now()>until || item.isSymbolicLink())return capacity
+          const name=item.name
+          if(item.isDirectory()){
+            if(name==='node_modules'||name==='.git')continue
+            pending.push([join(path,name),inside||/^tests?$/i.test(name)])
+          }else if(!item.isFile())return capacity
+          else if((inside || /test/i.test(name)) && ++count>=capacity)return capacity
+        }
+      }finally{dir.closeSync()}
+    }
+  }catch{return capacity}
+  return count||capacity
+}
 function slots(run,index){
+  if(run.work.nodeDiscovery===index && run.candidate?.token && run.candidate.token!=='manual' && !process.env.NODE_OPTIONS)
+    return nodeSlots(run.root)
   const count=run.work.slots?.[index]
   return Math.min(capacity,Number.isInteger(count)&&count>0?count:2)
 }
@@ -67,7 +95,7 @@ function available(clean,holds){
       }else{
         const weight=Number.isInteger(item.weight)&&item.weight>0?item.weight:capacity
         free-=weight
-        if(item.hold===true&&!item.taskId)holds.add(file)
+        if(item.hold===true&&!item.taskId)holds.set(file,weight)
       }
     }catch(e){if(e.code!=='ENOENT')throw e}
   }
@@ -82,21 +110,32 @@ export function scheduleCommand(run,indexes){
 // Reports are previews. Only the explicit tester command calls planBatch
 // with acquire=true, under the same lock as launch and settlement.
 export function schedule(run,indexes){
-  return planBatch(run,indexes,false)
-}
-function planBatch(run,indexes,acquire){
   if(!run.coordinated||!indexes.length)return
-  const holds=new Set(),batch=[],waiting=[]
+  return planBatch(run,indexes,false,costs(run,indexes))
+}
+// Do any checkout work outside the shared pool lock.
+function costs(run,indexes){
+  return new Map(indexes.map(i=>[i,slots(run,i)]))
+}
+function planBatch(run,indexes,acquire,weights){
+  if(!indexes.length)return
+  const holds=new Map(),batch=[],waiting=[]
   const free=available(acquire,holds)
   let remaining=free
   for(const i of indexes){
-    const cost=slots(run,i),file=holdFile(run,i),owned=holds.has(file)
-    if(!owned && cost>remaining){waiting.push('G'+(i+1));continue}
-    if(!owned)remaining-=cost
+    const cost=weights.get(i),file=holdFile(run,i),held=holds.get(file)??0
+    if(cost>remaining+held){
+      // An expanded suite cannot use its smaller hold to oversubscribe.
+      if(held && acquire){unlinkSync(file);remaining+=held}
+      waiting.push('G'+(i+1))
+      continue
+    }
+    remaining-=cost-held
     if(acquire)write(file,{weight:cost,hold:true})
     batch.push('G'+(i+1))
   }
-  return {capacity,free,batch,waiting,ready:waiting.length===0}
+  const needed=waiting.length?Object.fromEntries(waiting.map(id=>[id,weights.get(Number(id.slice(1))-1)])):undefined
+  return {capacity,free,batch,waiting,ready:waiting.length===0,needed}
 }
 function fileFor(run,key){return join(dir,hash(JSON.stringify([run.root,run.id,key])))}
 function write(file,item){
@@ -105,10 +144,11 @@ function write(file,item){
   renameSync(tmp,file)
 }
 export function claim(run,index,key,gate){
+  const cost=slots(run,index)
   return locked(()=>{
-    const cost=slots(run,index),file=fileFor(run,key),hold=holdFile(run,index)
-    const holds=new Set(),free=available(true,holds)
-    if((!holds.has(hold)&&free<cost)||existsSync(file))
+    const file=fileFor(run,key),hold=holdFile(run,index)
+    const holds=new Map(),free=available(true,holds)
+    if(free+(holds.get(hold)??0)<cost||existsSync(file))
       return 'Test capacity busy. No attempt spent. Wait with schedule.mjs for G'+(index+1)+' and launch only pending gates in batch.'
     // Publish the real gate receipt before releasing the pool lock so a
     // concurrent scheduler cannot reserve the same pending attempt again.
@@ -142,13 +182,16 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
       if(!indexes.length||!['build-feature','fix-bug'].includes(run.kind)||run.session!==session||run.phase!=='review'||!run.coordinated||
         !run.verification?.final||run.verification.hold||!run.suiteCapture||indexes.some(i=>i<0||!run.work.gates[i]))
         throw Error('Supply the active session and registered final suite IDs.')
+      const weights=costs(run,indexes)
       plan=locked(()=>{
         const pending=indexes.filter(i=>run.work.capture?.[i]&&!run.verification.passed?.includes('G'+(i+1))&&!existsSync(reservation(p,run,i)))
-        return planBatch(run,pending,true)??{ready:true,batch:[],waiting:[]}
+        return planBatch(run,pending,true,weights)??{ready:true,batch:[],waiting:[]}
       })
       if(plan.batch.length||plan.ready||Date.now()>=until)break
       sleep(1200)
     }while(true)
+    if(wait && !plan.batch.length && !plan.ready)
+      plan.next='Capacity still busy. Report free and needed slots. Keep pending gates and the same tester. Do not loop or retry a gate.'
     console.log(JSON.stringify(plan))
   }catch(error){console.error(error.message);process.exitCode=1}
 }

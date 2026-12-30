@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {writeFileSync,utimesSync,readdirSync,readFileSync} from 'node:fs'
+import {mkdirSync,symlinkSync,writeFileSync,utimesSync,readdirSync,readFileSync} from 'node:fs'
 import {spawn,spawnSync} from 'node:child_process'
 import {weight} from '../plugins/delivery/scripts/schedule.mjs'
 import {fixture,session,plugin} from './delivery-fixture.mjs'
@@ -13,10 +13,10 @@ test('scheduler accounts for runner concurrency and serial checks',()=>{
   assert.equal(weight('npm run check'),1)
 })
 
-function competing(t,kind,home,limit=2){
+function competing(t,kind,home,limit=2,cmd='node --test --test-concurrency=2',prepare){
   const f=fixture(t,kind,{slash:true,tier:'simple'})
-  const cmd='node --test --test-concurrency=2'
-  f.run('implement','two workers',cmd)
+  f.run('implement','Check the change',cmd)
+  prepare?.(f)
   f.stop('developer',{model:'claude-sonnet',effort:'high'})
   const {candidate}=f.run('verify','none')
   f.run('coverage',candidate.token,'R1|test|tests/guard.js checks access')
@@ -51,7 +51,7 @@ function competing(t,kind,home,limit=2){
       proc.once('close',code=>code?reject(Error('scheduler exit '+code)):resolve(JSON.parse(output)))
     })
   }
-  return {...f,invoke,wait,schedule}
+  return {...f,candidate,invoke,wait,schedule}
 }
 test('two different commands and worktrees atomically share one capacity pool without sharing gate evidence',async t=>{
   const home=fixture(t,'fix-bug').cwd
@@ -167,4 +167,81 @@ test('capacity holds expire quickly, do not leak commands and cannot be reclaime
   b.invoke('gate-output',{hook_event_name:'PostToolUseFailure',error:'denied'})
   assert.equal((await a.schedule('G1')).ready,true)
   assert.equal(a.invoke('preflight'),undefined)
+})
+
+for(const kind of ['build-feature','fix-bug']){
+  test(kind+' fits a plain one-file Node suite into a busy pool and keeps the exact launch',async t=>{
+    const home=fixture(t,kind).cwd
+    const other=competing(t,kind,home,3)
+    const f=competing(t,kind,home,3,'node --test',f=>f.write('logic.test.mjs',''))
+    assert.equal(other.invoke('preflight'),undefined)
+    const plan=await f.schedule('G1')
+    assert.deepEqual(plan,{capacity:3,free:1,batch:['G1'],waiting:[],ready:true})
+    const launch=f.run('dispatch','tester','low','Check the gate','--gate=node --test').prompt
+    assert.match(launch,/G1 launch: .* && node --test\n/)
+    assert.match(launch,/--wait once in background/)
+    const slots=join(home,'.claude/delivery-v1/test-slots')
+    const weights=()=>readdirSync(slots).map(n=>JSON.parse(readFileSync(join(slots,n)))).sort((a,b)=>a.weight-b.weight)
+    assert.deepEqual(weights(),[{weight:1,hold:true},{weight:2}])
+    assert.equal(f.invoke('preflight'),undefined)
+    assert.deepEqual(weights(),[{weight:1},{weight:2}])
+    assert.match(f.invoke('preflight'),/already reserved/)
+    assert.equal(f.run('report').checks.gates[0].attempts,1)
+    assert.deepEqual((await f.schedule('G1')).batch,[])
+  })
+}
+
+test('growth after a hold, including ignored files, cannot overbook capacity or spend an attempt',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const f=competing(t,'fix-bug',home,3,'node --test',f=>{
+    f.write('test-sample.js','')
+    f.write('.gitignore','test/\n')
+    mkdirSync(join(f.cwd,'test'))
+  })
+  const other=competing(t,'build-feature',home,3)
+  assert.equal((await f.schedule('G1')).ready,true)
+  assert.equal(other.invoke('preflight'),undefined)
+  f.write('test/nested.mts','')
+  assert.match(f.invoke('preflight'),/capacity busy/)
+  const pending=await f.schedule('G1')
+  assert.deepEqual(pending.needed,{G1:2})
+  assert.deepEqual(pending.batch,[])
+  assert.equal(f.run('report').checks.gates[0].attempts,0)
+  other.invoke('gate-output',{hook_event_name:'PostToolUseFailure',error:'denied'})
+  assert.equal((await f.schedule('G1')).ready,true)
+  assert.equal(f.invoke('preflight'),undefined)
+  const dir=join(home,'.claude/delivery-v1/test-slots')
+  assert.deepEqual(readdirSync(dir).map(name=>JSON.parse(readFileSync(join(dir,name)))),[{weight:2}])
+})
+
+test('node file estimates fail closed on uncertain discovery and reset on rebind',async t=>{
+  const home=fixture(t,'build-feature').cwd
+  const other=competing(t,'fix-bug',home,4)
+  const f=competing(t,'build-feature',home,4,'node --test',f=>f.write('.gitignore','scratch/\n'))
+  assert.equal(other.invoke('preflight'),undefined)
+  const full=async()=>assert.deepEqual((await f.schedule('G1')).needed,{G1:4})
+  await full()
+  mkdirSync(join(f.cwd,'scratch'))
+  f.write('scratch/unit.test.cjs','')
+  assert.equal((await f.schedule('G1')).ready,true)
+  symlinkSync(home,join(f.cwd,'scratch/link'))
+  await full()
+  const {candidate}=f
+  f.run('rebind',candidate.token,'G1','node --test --test-concurrency=1','Use a verified serial runner')
+  assert.equal((await f.schedule('G1')).ready,true)
+  f.run('rebind',candidate.token,'G1','node --test --test-name-pattern=smoke','Project selector')
+  await full()
+})
+
+test('two small suites cannot claim the last slot together',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const large=competing(t,'fix-bug',home,3)
+  const pair=['fix-bug','build-feature'].map(kind=>competing(t,kind,home,3,'node --test',f=>f.write('test.js','')))
+  assert.equal(large.invoke('preflight'),undefined)
+  const plans=await Promise.all(pair.map(f=>f.schedule('G1')))
+  assert.equal(plans.filter(plan=>plan.ready).length,1)
+  assert.deepEqual(plans.find(plan=>!plan.ready).needed,{G1:1})
+  const results=await Promise.all(pair.map(f=>f.invoke('preflight',{},true)))
+  assert.equal(results.filter(Boolean).length,1)
+  assert.match(results.find(Boolean),/capacity busy/)
 })

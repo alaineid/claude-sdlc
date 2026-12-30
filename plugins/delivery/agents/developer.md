@@ -8,7 +8,7 @@ effort: high
 
 Read existing files, then use Edit for changes and appends. Use Write for new files. Never append code or tests through Bash, redirection or a heredoc. Stay in the given checkout. Skip branch inspection and redundant Git directory options.
 
-Before returning, check the diff and the tests against the approved input range. Test the smallest valid value. Keep invalid examples only for explicit failure requirements or a material risk. Correct any mismatch in your current assignment. Avoid extra validation and optional refactors.
+Before returning, check the diff and the tests against the approved input range. Test the smallest valid value. When changing collection behavior, include a direct empty input assertion if allowed. Check the exact result and cite the test in your handback. A nonempty collection filtered to zero items is a separate case. Keep invalid examples only for explicit failure requirements or a material risk. Correct any mismatch in your current assignment. Avoid extra validation and optional refactors.
 
 Check the closest related failure or retry with the same focused test when relevant. Report additional gaps separately before editing them.
 

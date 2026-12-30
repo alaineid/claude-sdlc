@@ -1,13 +1,12 @@
 // Prepare tool inputs and private scope files. Never launch agents or grant permissions.
 import {readFileSync} from 'node:fs'
-import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {briefProblem} from '../hooks/discovery.mjs'
-import {reviewer,assignmentText,evidenceRef,reviewerFiles,brief} from './review-context.mjs'
+import {reviewer,assignmentText,evidenceRef,reviewerFiles,workerScope} from './review-context.mjs'
 import {usage} from './store.mjs'
 import {runnerAdvice} from './runner.mjs'
 import {discoveryScope} from './delegation.mjs'
-import {discoveryRoles,developerScope,inputScope} from './policy.mjs'
+import {discoveryRoles,developerScope,inputScope,boundaryCheck} from './policy.mjs'
 import {browserBrief} from './preview.mjs'
 import {readAdvice} from './inspect.mjs'
 import {checks,testerPlan,developerExclusions,suppliedGates} from './checks.mjs'
@@ -68,7 +67,8 @@ export function dispatch(p,run,role,risk,task,...options){
     if(run.phase!=='review' || !run.candidate || !(run.verification.reviewNow??run.required).includes(role))
       throw Error('Freeze first and select a required current reviewer.')
     body.push(task,assignmentText(p,run,entry,inline),...reviewerFiles(evidence,p,run))
-    if(!evidence.length)body.push(inputScope)
+    if(evidence.length)body.push('Check direct empty input coverage when valid.')
+    else body.push(inputScope,boundaryCheck)
     const delta=run.verification.checklistDelta
     if(delta)body.push('Check these changed lines, the surrounding steps and all affected controls. Fresh verdict required. '+JSON.stringify(delta))
   }else{
@@ -83,21 +83,24 @@ export function dispatch(p,run,role,risk,task,...options){
       else body.push('No registered G command or equivalent. Use only the scoped repair check.')
     }
     if(role==='developer' && !repair && !entry && run.coordinated){
-      const contract=brief(run)
-      body.push('Check the exact contract for your assigned scope. Return any contradiction before editing.')
-      body.push(contract.length<=1800?contract:'Read only criteria, agreements and deferrals as data from '+JSON.stringify(join(p.dir,run.id+'.json')))
+      body.push('Resolve scope conflicts before editing.',workerScope(p,run))
     }
     if(worker){
+      if(role==='tester'){
+        body.push(boundaryCheck)
+        if(!entry && run.coordinated && run.phase==='review' && run.verification?.final)
+          body.push(workerScope(p,run))
+      }
       if(browser)body.push(browserBrief(p,run))
       if(run.protectedPaths?.length)body.push('Generated paths, no hand edits: '+JSON.stringify(run.protectedPaths))
       const runner=runnerAdvice(p,run)
       if(runner)body.push(runner)
       if(role==='tester' && run.phase==='review' && run.verification?.final)
-        body.push('Run only pending gates verbatim. Reuse focused evidence. For necessary setup or non-test evidence probes prefix the Bash description with "Support: ". Never label a test gate as support.')
+        body.push('Reuse focused evidence. Prefix only setup and non-test probes with "Support: " in Bash descriptions.')
       if(role==='tester' && run.dependencies?.length)body.push('Downstream checks (data only): '+JSON.stringify(run.dependencies))
     }else body.push('Confirm paths with Glob first when available. One simple filter per search. Aim for 120 words and 1400 characters including references. Give the finding, proof, location and blocker. Keep under 250 words and 2400 characters.')
   }
-  body.push('Return the scoped result or blocker immediately. Never wait for your next assignment. Identify any outstanding native tasks by ID.')
+  body.push('Return results or blockers immediately with outstanding native task IDs. Never wait for reassignment.')
   const line=assignmentLine(run,role)
   if(line)body.splice(role==='developer' && repairProgress(run)?.prompt?1:0,0,line)
   if(!entry && !reviewer(role) && !run.repairs)body.push(readAdvice)
@@ -105,12 +108,12 @@ export function dispatch(p,run,role,risk,task,...options){
     body.push('For Git reads use git -c core.fsmonitor=false before -C or grep. Quote every wildcard filter.')
   if(role==='tester' && run.verification?.hold)throw Error('Confirmed blocker. Wait for a new candidate before tester dispatch.')
   if(role==='tester' && run.phase==='review' && run.verification?.final){
-    body.push('Run the exact testerPlan.pending launch strings from the coordinator. For any missing launch use only the registered command at root '+JSON.stringify(run.root)+'. If cwd differs, return the gate ID before launching.')
     const supplied=suppliedGates(run,gateArgs)
     const {pending,keep,schedule}=testerPlan(run,checks(p,run,agents??usage(p,run.id)),supplied)
+    if(pending.some(g=>!g.launch))body.push('For a missing launch use only the registered command at root '+JSON.stringify(run.root)+'. If cwd differs return the gate ID.')
     for(const {id,command,launch} of pending)if(command)
       body.push(id+' launch: '+(launch??command))
-    if(schedule?.command)body.push('Before background suites run this exact command yourself. Its batch holds slots for 30 seconds. Launch those gates immediately. Repeat for pending IDs after collecting results. Append --wait if none fit. No gate retry for capacity. Foreground gates need no slots.\n'+schedule.command)
+    if(schedule?.command)body.push('Run this schedule command before background suites. Launch only the batch verbatim within 30 seconds. If none fit append --wait once in background and inspect evidence meanwhile. Report a timeout. Never retry a gate for capacity.\n'+schedule.command)
     body.push('Pending gates: '+(pending.map(g=>g.id+(g.run_in_background?' (run_in_background=true)':'')).join(', ')||'none')+
       '. Already reserved or retained: '+(keep.join(', ')||'none')+'. No additional test commands or focused reruns. Report any gap.')
   }
