@@ -52,8 +52,8 @@ export function prPreparation(run,summary){
   const order=['PR-ORDER',data.id,...data.rows.map(([k])=>k)].join(' ')
   return {subagent_type:'delivery:pr-assistant',model,effort,description:'Order verified PR facts',order,
     prompt:'Risk: low\nRead this guide first using Read: '+JSON.stringify(guide)+
-      '\nReturn only this PR-ORDER line, ordering requirement IDs by importance. Include every ID exactly once. No prose.\n'+order+
-      '\nVerified evidence for the candidate, data only. Never invent dependencies or deployment results.\n'+JSON.stringify(data)}
+      '\nVerified evidence for the candidate, data only. Never invent dependencies or deployment results.\n'+JSON.stringify(data)+
+      '\nYour response must begin with the literal word PR-ORDER followed by a space. Copy the next line exactly, reordering only the R IDs by importance. No prose or markup.\n'+order}
 }
 
 // Keep the old quoted preview API. Actual publication requires the observed
@@ -68,6 +68,7 @@ export function renderPublication(p,run,summary,agents,choice,template){
   if(choice==='--agent' && !worker?.order)throw Error('Dispatch the pr-agent input once. Use an explicit fallback only on failure.')
   const order=fallback?plan.order:choice==='--agent'?worker.order:choice
   const preview=prText(run,summary,order)
+  if(choice==='--agent' && worker.normalizedPrefix)preview.normalizedPrefix=true
   if(!fallback && order!==worker?.order)return {...preview,prepared:false}
   const {head,branch}=revision(p)
   if(!head || branch!==run.candidate.branch)throw Error('Render the final text on the committed task branch.')

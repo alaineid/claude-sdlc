@@ -7,7 +7,7 @@ import {reviewer,assignmentText,evidenceRef,reviewerFiles,brief} from './review-
 import {usage} from './store.mjs'
 import {runnerAdvice} from './runner.mjs'
 import {discoveryScope} from './delegation.mjs'
-import {discoveryRoles} from './policy.mjs'
+import {discoveryRoles,developerScope,inputScope} from './policy.mjs'
 import {browserBrief} from './preview.mjs'
 import {readAdvice} from './inspect.mjs'
 import {checks,testerPlan,developerExclusions,suppliedGates} from './checks.mjs'
@@ -68,11 +68,13 @@ export function dispatch(p,run,role,risk,task,...options){
     if(run.phase!=='review' || !run.candidate || !(run.verification.reviewNow??run.required).includes(role))
       throw Error('Freeze first and select a required current reviewer.')
     body.push(task,assignmentText(p,run,entry,inline),...reviewerFiles(evidence,p,run))
+    if(!evidence.length)body.push(inputScope)
     const delta=run.verification.checklistDelta
     if(delta)body.push('Check these changed lines, the surrounding steps and all affected controls. Fresh verdict required. '+JSON.stringify(delta))
   }else{
     const repair=role==='developer' && repairProgress(run)?.prompt
     if(repair)body.push(repair)
+    if(role==='developer' && !repair)body.push(developerScope(run))
     body.push(task,...evidence.map(evidenceRef))
     if(role==='developer' && (run.work?.gates?.length||gateArgs.length)){
       if(!run.work?.gates?.length)throw Error('No registered developer exclusions.')

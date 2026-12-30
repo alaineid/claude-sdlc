@@ -101,7 +101,12 @@ function record(e) {
     const line=(e.last_assistant_message||response.message||'').trim()
     row.session=e.session_id
     row.candidate=run.candidate?.token
-    if(/^PR-ORDER [0-9a-f]{16}( R[1-9]\d*)+$/.test(line) && line.length<=8192)row.order=line
+    // Accept just one missing literal prefix on an observed agent response.
+    // The renderer still verifies the route, candidate, fingerprint and exact ID set.
+    if(line.length<=8192 && /^(?:PR-ORDER )?[0-9a-f]{16}( R[1-9]\d*)+$/.test(line)){
+      if(!line.startsWith('PR-ORDER '))row.normalizedPrefix=true
+      row.order=row.normalizedPrefix?'PR-ORDER '+line:line
+    }
   }
   const assigned=assignment(run,row.role)
   if(assigned && (!response.assigned || assigned.startsWith(response.assigned)) &&

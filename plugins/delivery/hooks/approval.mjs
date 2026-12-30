@@ -1,5 +1,6 @@
 // The user prompt event is the sole source of exceptions. Ordinary prompts stay private.
 import {commandTitle,reviewTitle} from '../scripts/session-title.mjs'
+import {checkoutAdvice} from '../scripts/inspect.mjs'
 import {begin,continued} from '../scripts/timing.mjs'
 import {complexityAdvice} from '../scripts/policy.mjs'
 import {intake} from './invocation.mjs'
@@ -69,7 +70,7 @@ try {
   })
   begin(event,kind,submitted)
   // Review input cannot grant exceptions or add a hold to an implementation run.
-  const messages=[message,advice,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
+  const messages=[message,kind && checkoutAdvice,advice,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
   hint(messages.join('\n'),title)
 }
 catch {hint('Unable to record the user restriction or decision. Pause publication and check the delivery run.')}

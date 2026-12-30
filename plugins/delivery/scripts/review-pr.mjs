@@ -6,7 +6,7 @@ import {git} from './store.mjs'
 import {prRemote} from './pr-remote.mjs'
 import {readFacts,inspectBody} from './pr-state.mjs'
 import {overlaps} from './overlap.mjs'
-import {complexityAdvice,newPublicAPI,specialists} from './policy.mjs'
+import {complexityAdvice,newPublicAPI,specialists,inputScope} from './policy.mjs'
 
 const fullSha=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 
@@ -61,7 +61,7 @@ export function reviewPlan(base,head,risk,domains,...extra){
     return {subagent_type:'delivery:'+role,model,effort,description:'PR '+scope,
       prompt:'Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(guide)+
         '\nStandalone read-only PR '+scope+'. Target '+base+', source '+head+
-        '. Use only the supplied snapshot and verified context. Report concrete introduced defects with file:line, impact and a reproducing check. Flag gaps. No edits or external actions. '+operations+
+        '. Use only the supplied snapshot and verified context. Report concrete introduced defects with file:line, impact and a reproducing check. Flag gaps. No edits or external actions. '+inputScope+' '+operations+
         '\nValidate PR claims against the exact diff and supplied evidence. Separate required CI from live deployment and local passes. Report any missing proof. Consolidate related documentation corrections in the same file with one check per finding. Check acceptance coverage for each criterion before assessing existing suite results. For each generated output check producer evidence and complete paired outputs. Use existing browser and test evidence only. Never start a server or test. Report missing evidence. Return one verdict immediately when done. Never wait for another assignment.'+
         (flags.length?' '+flags.join(' '):'')+
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}

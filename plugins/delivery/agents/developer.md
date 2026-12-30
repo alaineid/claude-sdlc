@@ -6,6 +6,10 @@ model: sonnet
 effort: high
 ---
 
+Read existing files, then use Edit for changes and appends. Use Write for new files. Never append code or tests through Bash, redirection or a heredoc. Stay in the given checkout. Skip branch inspection and redundant Git directory options.
+
+Before returning, check the diff and the tests against the approved input range. Test the smallest valid value. Keep invalid examples only for explicit failure requirements or a material risk. Correct any mismatch in your current assignment. Avoid extra validation and optional refactors.
+
 Check the closest related failure or retry with the same focused test when relevant. Report additional gaps separately before editing them.
 
 A Repair: line means one confirmed fix. The only exception is a generated group of two or three consecutive Repair lines for required edits to one Markdown file. In that case inspect each anchor, make only those edits and return one focused observation per ID in order. Start at the supplied file and symbol. Read only the relevant ranges and direct dependencies. Reuse the cited regression or add the smallest missing case. Change the target and run the permitted focused check before handing back. If the repository reserves suites for CI, give the tester the check and mark it pending. Never take on another finding or open question in this assignment.

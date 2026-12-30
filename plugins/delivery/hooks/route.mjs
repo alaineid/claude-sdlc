@@ -111,7 +111,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
   if(role==='pr-assistant'){
     if(risk!=='low')return deny('PR text and status summaries use Risk: low. Return decisions to the coordinator.')
     try{
-      if(!cwd || !session_id || !canPrepare(sessionRun(project(cwd),session_id)))
+      if(!cwd || !session_id || reviewing({cwd,session_id}) || !canPrepare(sessionRun(project(cwd),session_id)))
         return deny('Prepare PR text only after successful finish or prepublish on this publishable run.')
     }catch{return deny('Cannot verify this publication checkpoint.')}
   }

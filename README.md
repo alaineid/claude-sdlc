@@ -38,6 +38,12 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.11
+
+All three commands now offer a bounded local checkout summary with branch, head, upstream and up to 40 changed paths. It uses a fixed read-only Git status command. The coordinator checks remote state separately. Delivery can remove a redundant `-C` from a literal same-directory status read without granting permission. Developers use native editing tools and check test inputs against the agreed bounds before handback. Reviewers distinguish optional cleanup from a required fix.
+
+For publication, the coordinator can restore a missing `PR-ORDER` prefix from the assigned PR assistant when the current fingerprint and full requirement list match. Duplicates, stale or missing IDs and extra text still fail validation. `/review-pr` stays read-only.
+
 ## Delivery 1.11.10
 
 `/build-feature` and `/fix-bug` prepare a private PR body file for publication and retries. Only a matching readback verifies the description. `/review-pr` flags unmanaged or stale claims without editing the PR.

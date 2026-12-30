@@ -6,7 +6,8 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {nativeFilter} from '../hooks/globs.mjs'
 import {project} from './store.mjs'
 
-export const readAdvice='Use git -c core.fsmonitor=false on every Git read. Check paths first. If Grep or Glob is absent use node '+JSON.stringify(fileURLToPath(import.meta.url))+' paths <relative...> or search <dir> <text> "*.ts" from root. Quote every filter, e.g. --include="*.cs". For timestamps use inspect.mjs stat <relative...> instead of stat -f or ls -lT.'
+export const checkoutAdvice='Use one command per Bash call. For authorized local status, branch, head and upstream use node '+JSON.stringify(fileURLToPath(import.meta.url))+' checkout once. Use separate host reads for PR revisions. Avoid branch listings, redundant -C, --git-dir and chains. Run timing separately.'
+export const readAdvice='Use git -c core.fsmonitor=false in the same checkout without -C. One command per call. Skip branch listings. Check paths first. If Grep or Glob is absent use node '+JSON.stringify(fileURLToPath(import.meta.url))+' paths <relative...> or search <dir> <text> "*.ts" from root. Quote every filter, e.g. --include="*.cs". For timestamps use inspect.mjs stat <relative...> instead of stat -f or ls -lT.'
 
 function safe(root,file){
   if(!file || file.length>512 || isAbsolute(file) || /^-|[\x00-\x1f\\]/.test(file) ||
@@ -19,8 +20,40 @@ function safe(root,file){
   }catch{return false}
 }
 
+// Only local state, never remote proof. One fixed Git read. No optional
+// locks, lazy fetches, checkout changes, shell, user options or remote URLs.
+function checkout(root){
+  let raw
+  try{
+    raw=execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','status',
+      '--porcelain=v2','--branch','--no-renames','-z','--untracked-files=normal'],
+      {cwd:root,encoding:'utf8',timeout:5000,maxBuffer:2097152,stdio:['ignore','pipe','ignore'],
+        env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}})
+  }catch{throw Error('Local status unavailable. Report the gap. Do not assume a clean checkout.')}
+  const fields=new Map(),changes=[]
+  let dirty=false,truncated=false
+  for(const line of raw.split('\0')){
+    if(!line)continue
+    const match=/^# branch\.(oid|head|upstream|ab) (.+)$/.exec(line)
+    if(match){fields.set(match[1],match[2]);continue}
+    if(line.startsWith('# '))continue
+    dirty=true
+    const path=line.split(' ').slice(line.startsWith('? ')?1:line.startsWith('u ')?10:8).join(' ')
+    if(!path || changes.length>=40 || path.length>512){truncated=true;continue}
+    changes.push({status:line.startsWith('? ')?'?':line.slice(2,4),path})
+  }
+  const branch=fields.get('head'),head=fields.get('oid')
+  if(!branch||!head)throw Error('Cannot establish the current Git revision.')
+  return {root,branch:branch==='(detached)'?null:branch,head:head==='(initial)'?null:head,
+    upstream:fields.get('upstream')??null,aheadBehind:fields.get('ab'),dirty,changes,truncated}
+}
+
 function inspect(op,...args){
   const {root,git}=project(process.cwd())
+  if(op==='checkout'){
+    if(args.length || !git)throw Error('Use checkout alone in an existing Git worktree.')
+    return checkout(root)
+  }
   if(!args.length || args.length>32)throw Error('Supply 1 to 32 arguments.')
   if(op==='stat' && args.length && args.length<=32){
     return args.map(file=>{

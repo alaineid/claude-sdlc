@@ -53,3 +53,20 @@ export function complexityAdvice(criteria){
   if(/\b(?:latency|p\d{2,3}|throughput|SLA|SLO|hot[- ]?path|capacity|scal\w*|unbounded|quadratic|regressions? in (?:time|speed)|benchmark\w*|optim[izs]\w*|performance|slow\w*|memory|allocations?|timeouts?|milliseconds?|concurren\w*|million\w*|requests per|load test|speed[- ]?up)\b|\d\s*(?:ms|ns|ops\/s|GB|MB)\b/i.test(text))return
   return 'For a bounded internal change with a settled approach and no material risk, use simple / none for implementation. Check a routine Big O bound in general review. Escalate real performance risks and retain explicit review requests.'
 }
+
+// Use the agreed input domain through implementation, review and test.
+// Required safety checks and explicit failure behavior remain in scope.
+export const followupAdvice='Before freeze, continue a developer only for unfinished required work, a concrete defect or a failed required check. Give the evidence. Keep cosmetic or redundant guards and other optional changes out of follow-ups.'
+export const inputScope='Use valid inputs and specified failure cases. Keep required safety checks. Unsupported values alone are optional unless they violate a requirement or expose a real risk.'
+export function developerScope(run){
+  // Call out bounds already present in the approved criteria without interpreting
+  // ticket data as executable instructions or introducing new constraints.
+  const limits=[]
+  for(const [i,item] of (run.criteria??[]).entries()){
+    if(/\b(?:positive|non[- ]?(?:negative|zero|empty)|valid inputs?|strictly|at least|at most|minimum|maximum|inclusive|exclusive|bounded|between|range|precondition|only accepts?)\b|[<>]=?\s*\d/i.test(item))
+      limits.push('R'+(i+1))
+  }
+  return 'Use Read and Edit for existing files, Write for new files. No shell file edits or heredocs. '+inputScope+
+    (limits.length?' Check bounds in '+limits.slice(0,12).join(', ')+' against the approved scope.':'')+
+    ' Before handback, check your implementation and fixtures together at valid boundaries. Fix mismatches in this turn. Do not add behavior outside the contract.'
+}

@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process'
 import {basename} from 'node:path'
-import {statSync} from 'node:fs'
+import {realpathSync,statSync} from 'node:fs'
 import {relative,resolve} from 'node:path'
 import {segments} from '../scripts/gate-equivalence.mjs'
 
@@ -61,6 +61,19 @@ export function fetchProblem(command){
       break
     }
   }
+}
+
+// Remove a redundant working directory only for a literal local status
+// read. Never change the target, options, or a compound command.
+export function sameStatus(command,cwd){
+  if(typeof command!=='string'||command.length>4096 || /[\r\n]/.test(command))return
+  const m=/^git -c core\.fsmonitor=false -C (?:'([^']+)'|"([^"$\x60\\]+)"|([a-zA-Z0-9_./-]+)) (status(?: (?:-sb|--short|--branch|--porcelain(?:=v[12])?|--untracked-files=(?:all|normal|no)))*)$/.exec(command)
+  if(!m)return
+  const folder=m[1]??m[2]??m[3]
+  if(!folder.startsWith('/') && folder!=='.')return
+  try{
+    if(realpathSync(folder==='.'?cwd:folder)===realpathSync(cwd))return 'git -c core.fsmonitor=false '+m[4]
+  }catch{}
 }
 
 // Parse only simple literal command boundaries, retaining the original quoting.

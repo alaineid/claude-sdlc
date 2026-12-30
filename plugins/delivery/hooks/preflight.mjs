@@ -1,11 +1,11 @@
-// Never execute, approve or log commands. Only normalize supported search
-// filters on an active run after checking the operation and checkpoint.
+// Never execute, approve or log commands. Normalize supported searches and
+// same-directory status reads only after checking the operation and scope.
 import {readFileSync,statSync,lstatSync,writeFileSync,realpathSync} from 'node:fs'
 import {isAbsolute,join} from 'node:path'
 import {coordinatorSearch,handbackProblem} from './discovery.mjs'
 import {nativeFilter,checkoutList} from './globs.mjs'
 import {discoveryRoles} from '../scripts/policy.mjs'
-import {commandProblem,fetchProblem,monitorProblem} from './commands.mjs'
+import {commandProblem,fetchProblem,monitorProblem,sameStatus} from './commands.mjs'
 import {project} from '../scripts/store.mjs'
 import {publicationProblem} from './publication.mjs'
 import {scopeShell} from './shell.mjs'
@@ -220,6 +220,8 @@ async function workPolicy(event){
       const problem=fetchProblem(tool_input.command) || monitorProblem(tool_input.command,cwd) || commandProblem(tool_input.command,cwd,shell)
       if(problem)return problem
     }
+    const status=bash && !reason && event.permission_mode!=='auto' && sameStatus(tool_input.command,cwd)
+    if(!run && status)return {updatedInput:{...tool_input,command:status}}
     if(!run)return reason || (typeof filter==='string'?filter:filter?
       'Prepare this single normalized search filter before retrying: '+(tool_name==='Glob'?filter.pattern:filter.glob):fallback)
     if(bash || run.protectedPaths?.length){
@@ -239,6 +241,15 @@ async function workPolicy(event){
     if(typeof filter==='string')return filter
     let updatedInput=filter
     if(filter)event={...event,tool_input:filter}
+    if(status && run.workflowVersion>=7 && !run.verification?.hold){
+      const {gateId,equivalentGate}=await import('../scripts/checks.mjs')
+      const reserved=run.work?.gates?.length && [tool_input.command,status].some(cmd=>
+        run.work.gates.includes(gateId(cmd,p.root,cwd)) || equivalentGate(run,cmd,cwd)!==-1)
+      if(!reserved){
+        updatedInput={...tool_input,command:status}
+        event={...event,tool_input:updatedInput}
+      }
+    }
     if(reason===quote){
       // Search only. Permit a literal exclusion and/or a bounded head,
       // optionally suppressing stderr. Validate the producer separately.
