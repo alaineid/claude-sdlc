@@ -166,12 +166,19 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
         return deny('This candidate is frozen. Confirm the finding and use revise before dispatching a developer.')
       if(role==='developer' && run.workflowVersion>=4 && (run.repairs || run.previous)){
         const repair=repairProgress(run)
-        if(!repair?.current)return deny('No open repair. Refreeze for review before further implementation.')
-        if(repair.blocked)return deny(repair.blocked)
         const body=input.prompt.split(/\r?\n/).slice(2)
-        const count=repair.batch?.length??1
-        if(body.slice(0,count).join('\n')!==repair.prompt || body.slice(count).some(line=>/^\s*Repair:/i.test(line)) || input.prompt.length>2400)
-          return deny('Assign only '+repair.current.id+'. Copy repair.prompt exactly starting on line 3, then give its scope, evidence and focused test. Keep the entire prompt within 2400 characters. Resolve open questions separately.')
+        if(!repair?.current){
+          // A criterion added after the last repair still needs its own developer.
+          // Verify refuses to freeze without one, so only that scope may pass.
+          if(!missingWorker(p,run,true))return deny('No open repair. Refreeze for review before further implementation.')
+          if(body.some(line=>/^\s*Repair:/i.test(line)))
+            return deny('Every repair is resolved. Assign only the added scope, without a repair line.')
+        }else{
+          if(repair.blocked)return deny(repair.blocked)
+          const count=repair.batch?.length??1
+          if(body.slice(0,count).join('\n')!==repair.prompt || body.slice(count).some(line=>/^\s*Repair:/i.test(line)) || input.prompt.length>2400)
+            return deny('Assign only '+repair.current.id+'. Copy repair.prompt exactly starting on line 3, then give its scope, evidence and focused test. Keep the entire prompt within 2400 characters. Resolve open questions separately.')
+        }
       }
       if(role==='developer' && run.workflowVersion>=5 && run.work?.gates?.length){
         const gates=assignedGates(run,input.prompt)
