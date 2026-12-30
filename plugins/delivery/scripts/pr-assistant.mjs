@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {hash,revision} from './store.mjs'
+import {prepareFile,insertSection} from './pr-file.mjs'
 import {section} from './pr-state.mjs'
 import {checkCommit} from './tree.mjs'
 
@@ -57,7 +58,7 @@ export function prPreparation(run,summary){
 
 // Keep the old quoted preview API. Actual publication requires the observed
 // worker response for this session and candidate, or an explicit exception.
-export function renderPublication(p,run,summary,agents,choice){
+export function renderPublication(p,run,summary,agents,choice,template){
   const plan=prPreparation(run,summary)
   if(!plan)throw Error('No eligible PR preparation for this run.')
   const worker=agents.findLast(a=>a.role==='pr-assistant' && a.session===run.session &&
@@ -75,5 +76,7 @@ export function renderPublication(p,run,summary,agents,choice){
   const same=old?.head===head && old.token===preview.candidate
   run.publicationText={head,token:preview.candidate,session:run.session,text:preview.body,
     previous:same?old.previous:old?.confirmed,via:fallback?choice.slice(11):worker.agent}
-  return {...preview,prepared:true,head,via:run.publicationText.via,body:section(preview.body,head)}
+  const body=insertSection(template,section(preview.body,head))
+  return {...preview,prepared:true,head,via:run.publicationText.via,body,...prepareFile(p,run,body),
+    next:'Use --body-file with the absolute bodyFile unchanged where supported, including on retry. Otherwise send its exact contents as data. Check for an existing PR first. Require pr-sync verified after readback.'}
 }

@@ -1,10 +1,11 @@
-import {revision,sessionRun} from '../scripts/store.mjs'
+import {hash,revision,sessionRun} from '../scripts/store.mjs'
 import {reviewing} from './invocation.mjs'
+import {checkedFile} from '../scripts/pr-file.mjs'
 import {segments} from '../scripts/gate-equivalence.mjs'
 
 function action(command){
   // Identify the operation prefix even if --description uses a substitution.
-  const prefix=command.split(/\s+--(?:body(?:-file)?|description)(?=[=\s])/)[0]
+  const prefix=command.split(/\s+(?:--(?:body(?:-file)?|description)|-[Fbd])(?=[=\s])/)[0]
   for(const [words] of segments(prefix)){
     let i=0
     while(/^(?:env|command|[A-Za-z_]\w*=.*)$/.test(words[i]))i++
@@ -13,8 +14,29 @@ function action(command){
     if(/^az repos pr update\b/.test(args) && / --auto-complete(?:[= ]true)?(?: |$)/i.test(args) &&
        !/ --auto-complete[= ]false\b/i.test(args))return 'autocomplete'
     if(/^(?:gh\w* pr edit|glab mr update|az repos pr update)\b/.test(args) &&
-       /\s--(?:body(?:-file)?|description)(?=[=\s])/.test(command))return 'edit'
+       /\s(?:--(?:body(?:-file)?|description)|-[Fbd])(?=[=\s])/.test(command))return 'edit'
   }
+}
+
+// Accept one literal input. Only recognize a quoted file read for hosts
+// without a body-file flag. Do not expand shell syntax or inspect other paths.
+function matchesPayload(command,p,run){
+  const digest=run.publicationText.payload
+  const parts=[...segments(command)]
+  if(parts.length!==1 || parts[0][1])return false
+  const [words]=parts[0]
+  const inputs=[]
+  for(let i=0;i<words.length;i++){
+    const match=/^(--body-file|-F|--body|-b|--description|-d)(?:=(.*))?$/s.exec(words[i])
+    if(match)inputs.push([match[1],match[2]??words[++i]])
+  }
+  if(inputs.length!==1)return false
+  const [[key,value]]=inputs
+  if(!value)return false
+  if(key==='--body-file'||key==='-F')return checkedFile(p,run,value,digest)
+  if(hash(value)===digest)return true
+  const cat=/^\$\(cat '([^'\n]+)'\)$/.exec(value)
+  return !!cat && checkedFile(p,run,cat[1],digest)
 }
 
 export function publicationProblem(event,p){
@@ -32,4 +54,6 @@ export function publicationProblem(event,p){
   if(!proof || proof.token!==run.candidate?.token || proof.session!==event.session_id || proof.head!==revision(p).head)
     return 'Dispatch pr-agent once and run pr-text --agent on the reviewed commit first. Use an explicit fallback only if unavailable or invalid.'
   if(op==='edit' && run.pr?.head!==proof.head)return 'Link this head to the original PR before pr-sync.'
+  if(!matchesPayload(command,p,run))
+    return 'Keep the complete managed section. Use the current bodyFile from pr-text for create or pr-sync for update. Use --body-file where supported. Verify the live PR before any retry.'
 }

@@ -44,3 +44,12 @@ export function classify(run,criteria,design=false){
   Object.assign(run,plan(design && run.tier==='simple'?'standard':run.tier,areas.join(',')||'none'))
   return design || api
 }
+
+// An advisory hint before the coordinator commits to a tier. Never remove a
+// selected specialist or override design, contract or risk decisions.
+export function complexityAdvice(criteria){
+  const text=criteria.join('\n')
+  if(!/\bO\(\s*(?:1|log\s+n|n(?:\s*log\s+n)?)\s*\)/i.test(text) || newPublicAPI(criteria))return
+  if(/\b(?:latency|p\d{2,3}|throughput|SLA|SLO|hot[- ]?path|capacity|scal\w*|unbounded|quadratic|regressions? in (?:time|speed)|benchmark\w*|optim[izs]\w*|performance|slow\w*|memory|allocations?|timeouts?|milliseconds?|concurren\w*|million\w*|requests per|load test|speed[- ]?up)\b|\d\s*(?:ms|ns|ops\/s|GB|MB)\b/i.test(text))return
+  return 'For a bounded internal change with a settled approach and no material risk, use simple / none for implementation. Check a routine Big O bound in general review. Escalate real performance risks and retain explicit review requests.'
+}

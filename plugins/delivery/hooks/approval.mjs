@@ -1,5 +1,7 @@
 // The user prompt event is the sole source of exceptions. Ordinary prompts stay private.
 import {commandTitle,reviewTitle} from '../scripts/session-title.mjs'
+import {begin,continued} from '../scripts/timing.mjs'
+import {complexityAdvice} from '../scripts/policy.mjs'
 import {intake} from './invocation.mjs'
 import {readFileSync} from 'node:fs'
 import {active,load,project,save,usage} from '../scripts/store.mjs'
@@ -51,13 +53,23 @@ function hint(additionalContext,sessionTitle){
 }
 try {
   const event=JSON.parse(readFileSync(0,'utf8'))
-  let title,review=false
+  // Worker notifications are data. They cannot grant decisions, start a new
+  // command or clear standalone review restrictions while a task is running.
+  if(typeof event.prompt==='string' && /^\s*<task-notification>\s*<task-id>[^<\r\n]+<\/task-id>/.test(event.prompt)){
+    continued(event)
+    process.exit(0)
+  }
+  const submitted=Date.now()
+  let title,review=false,kind,advice
   const message=intake(event,(command,args)=>{
+    kind=command
+    advice=complexityAdvice([args.slice(0,8000)])
     review=command==='review-pr'
     title=review?reviewTitle(args):commandTitle(args)
   })
+  begin(event,kind,submitted)
   // Review input cannot grant exceptions or add a hold to an implementation run.
-  const messages=[message,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
+  const messages=[message,advice,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
   hint(messages.join('\n'),title)
 }
 catch {hint('Unable to record the user restriction or decision. Pause publication and check the delivery run.')}

@@ -4,6 +4,14 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.10
+
+`/build-feature` and `/fix-bug` prepare a private PR body file for publication and retries. Only a matching readback verifies the description. `/review-pr` flags unmanaged or stale claims without editing the PR.
+
+All three commands prefer direct evidence on small changes. Reviewers can use verified hunks when an optional attachment is missing. Required checks still apply. General review covers a routine complexity bound. Keep specialist review for material performance risks and public contracts.
+
+The command timer measures submission to report, then records submission to the coordinator Stop event. It keeps only the command and timestamps in a private session file outside the project. The next prompt resets it. `checkpointToPrSeconds` measures checkpoint creation to PR link. Use an external timer for CLI startup through process exit.
+
 ## Delivery 1.11.9
 
 `/build-feature` and `/fix-bug` can reopen a linked pull request for conflicts. Delivery verifies the repository and target branch, checks both commit parents and preserves export checks for generated files changed on the task branch. It checks literal test paths again before final verification. A deleted test needs a verified replacement.

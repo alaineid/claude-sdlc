@@ -107,6 +107,10 @@ try{
     call.child.stdin.end()
     const {stdout}=await call
     assert.ok(expanded,'Missing '+kind+' expansion')
+    const timing=JSON.parse(execFileSync(process.execPath,[join(plugin,'scripts/timing.mjs'),sid],{cwd,env}))
+    assert.equal(timing.command,kind)
+    assert.equal(timing.status,'stopped')
+    assert.ok(timing.invocationToStopSeconds>0)
     if(checkpoint)assert.equal(checkpoint().operational[0]?.path,'README.md','Missing operational finding from '+kind)
     assert.ok(context,'Missing '+kind+' numbered review context')
     assert.ok(delegated && received,'The reviewer must inspect the patch for both verified commits')

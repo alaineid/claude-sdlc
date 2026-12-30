@@ -1,12 +1,12 @@
 // Prepare read-only reviewer assignments. No tracker, network or checkpoint access.
 import {readFileSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {brief,operations,evidenceRef} from './review-context.mjs'
+import {brief,operations,reviewerFiles} from './review-context.mjs'
 import {git} from './store.mjs'
 import {prRemote} from './pr-remote.mjs'
 import {readFacts,inspectBody} from './pr-state.mjs'
 import {overlaps} from './overlap.mjs'
-import {newPublicAPI,specialists} from './policy.mjs'
+import {complexityAdvice,newPublicAPI,specialists} from './policy.mjs'
 
 const fullSha=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 
@@ -14,8 +14,8 @@ export function reviewPlan(base,head,risk,domains,...extra){
   const metadata=extra.filter(arg=>arg.startsWith('--pr-facts='))
   if(metadata.length>1)throw Error('Supply one PR snapshot.')
   extra=extra.filter(arg=>!arg.startsWith('--pr-facts='))
-  const files=extra.filter(arg=>arg.startsWith('--evidence=')).map(evidenceRef)
-  if(files.length>5)throw Error('Use at most five evidence files per assignment.')
+  const attachments=extra.filter(arg=>arg.startsWith('--evidence='))
+  if(attachments.length>5)throw Error('Use at most five evidence files per assignment.')
   extra=extra.filter(arg=>!arg.startsWith('--evidence='))
   if(!fullSha.test(base) || !fullSha.test(head) || base.length!==head.length)
     throw Error('Use the full target and source commit IDs from one verified PR.')
@@ -25,6 +25,7 @@ export function reviewPlan(base,head,risk,domains,...extra){
   const criteria=extra.filter(arg=>arg.startsWith('--criterion=')).map(arg=>arg.slice(12))
   const agreements=extra.filter(arg=>arg.startsWith('--agreement=')).map(arg=>arg.slice(12))
   const dependencies=extra.filter(arg=>arg.startsWith('--pending=')).map(arg=>arg.slice(10))
+  const files=reviewerFiles(attachments)
   const context=brief({criteria,agreements,dependencies})
   const areas=domains==='none'?[]:[...new Set(domains.split(','))]
   if(areas.some(area=>!Object.hasOwn(specialists,area)))throw Error('Unknown review domain.')
@@ -36,12 +37,14 @@ export function reviewPlan(base,head,risk,domains,...extra){
   const guide=fileURLToPath(new URL('../superpowers/review.md',import.meta.url))
   const roles=['reviewer',...areas.map(area=>specialists[area])]
   const flags=[]
+  const advice=complexityAdvice(criteria)
+  if(advice && !areas.includes('performance'))flags.push('Check routine complexity bounds in general review and flag material performance risks.')
   if(metadata.length){
     const facts=readFacts(metadata[0].slice(11))
     if(facts.head!==head || !/^[\w][\w./+-]*$/.test(facts.base) || facts.target!==base)
       throw Error('PR head, target or branch differs from this review. Refresh the snapshot.')
     const state=inspectBody(facts.body,head)
-    if(state.status!=='current')flags.push(state.status==='unmanaged'?'Verify PR test claims against the latest head.':
+    if(state.status!=='current')flags.push(state.status==='unmanaged'?'PR verification is unmanaged. Verify PR test claims against the latest head.':
       'PR verification block is '+state.status+'. Compare test counts, retired checks and the latest commit.')
     try{
       const root=process.cwd(),remote=prRemote(root,facts.url)
@@ -63,7 +66,7 @@ export function reviewPlan(base,head,risk,domains,...extra){
         (flags.length?' '+flags.join(' '):'')+
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}
   })
-  return {base,head,reviewers,overlaps:overlap,...(metadata.length?{flags}:{})}
+  return {base,head,reviewers,overlaps:overlap,...(metadata.length || flags.length?{flags}:{})}
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){

@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {briefProblem} from '../hooks/discovery.mjs'
-import {reviewer,assignmentText,evidenceRef,brief} from './review-context.mjs'
+import {reviewer,assignmentText,evidenceRef,reviewerFiles,brief} from './review-context.mjs'
 import {usage} from './store.mjs'
 import {runnerAdvice} from './runner.mjs'
 import {discoveryScope} from './delegation.mjs'
@@ -67,7 +67,7 @@ export function dispatch(p,run,role,risk,task,...options){
   if(reviewer(role)){
     if(run.phase!=='review' || !run.candidate || !(run.verification.reviewNow??run.required).includes(role))
       throw Error('Freeze first and select a required current reviewer.')
-    body.push(task,assignmentText(p,run,entry,inline),...evidence.map(evidenceRef))
+    body.push(task,assignmentText(p,run,entry,inline),...reviewerFiles(evidence,p,run))
     const delta=run.verification.checklistDelta
     if(delta)body.push('Check these changed lines, the surrounding steps and all affected controls. Fresh verdict required. '+JSON.stringify(delta))
   }else{

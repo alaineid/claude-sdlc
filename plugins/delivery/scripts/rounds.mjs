@@ -52,7 +52,8 @@ export function progress(run,now=Date.now()) {
   const linked=Date.parse(run.pr?.linkedAt)
   const timing={}
   if(Number.isFinite(linked)){
-    timing.toPrSeconds=seconds(linked-Date.parse(run.started))
+    timing.checkpointToPrSeconds=seconds(linked-Date.parse(run.started))
+    timing.toPrSeconds=timing.checkpointToPrSeconds // Legacy checkpoint-to-link alias.
     timing.publicationSeconds=seconds(linked-(Date.parse(run.ci?.local?.at)||end))
     timing.mergeWaitSeconds=run.mergedAt?seconds(Date.parse(run.mergedAt)-linked):null
     if(!run.mergedAt)timing.sinceLinkSeconds=seconds(now-linked)

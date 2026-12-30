@@ -38,6 +38,14 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.10
+
+`/build-feature` and `/fix-bug` prepare a private PR body file for publication and retries. Only a matching readback verifies the description. `/review-pr` flags unmanaged or stale claims without editing the PR.
+
+All three commands prefer direct evidence on small changes. Reviewers can use verified hunks when an optional attachment is missing. Required checks still apply. General review covers a routine complexity bound. Keep specialist review for material performance risks and public contracts.
+
+The command timer measures submission to report, then records submission to the coordinator Stop event. It keeps only the command and timestamps in a private session file outside the project. The next prompt resets it. `checkpointToPrSeconds` measures checkpoint creation to PR link. Use an external timer for CLI startup through process exit.
+
 ## Delivery 1.11.9
 
 `/build-feature` and `/fix-bug` can reopen a linked pull request for conflicts. Delivery verifies the repository and target branch, checks both commit parents and preserves export checks for generated files changed on the task branch. It checks literal test paths again before final verification. A deleted test needs a verified replacement.

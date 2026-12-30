@@ -43,7 +43,7 @@ const syntax={
   postcheck:'<id> <kind> <name> <R keys> <scope> [--expect-rejection] [--retry] --session=<session>',
   prepublish:'<id> <candidate> <approvers> <one evidence row per R...>',
   'pr-agent':'<id>',
-  'pr-text':'<id> <--agent, --fallback=unavailable, --fallback=invalid or quoted PR-ORDER preview>',
+  'pr-text':'<id> <--agent, --fallback=unavailable, --fallback=invalid or quoted PR-ORDER preview> [--template=<absolute file>]',
   'pr-sync':'<id> <absolute PR facts JSON path>',
   'pr-options':'<id> <absolute PR facts JSON path> <capture, restore or verify> <authorized Azure actor ID>',
   link:'<id> <PR URL> <target branch> <full source commit SHA>',

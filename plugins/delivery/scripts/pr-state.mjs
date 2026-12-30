@@ -1,5 +1,5 @@
 // Work only with verified coordinator read-backs. Never call a host, merge,
-// change policy, store the human PR body or issue credentials.
+// change policy, persist a human PR body in the checkpoint or issue credentials.
 import {openSync,fstatSync,readFileSync,closeSync,constants} from 'node:fs'
 import {isAbsolute} from 'node:path'
 import {hash} from './store.mjs'
@@ -59,7 +59,7 @@ export function refresh(run,facts){
   if(current.status!=='stale'||current.source!==run.ci?.previousPR?.head ||
      !copy.previous || hash(clean(current.block))!==copy.previous)
     return {...result,status:'manual',reason:current.status,section:local,
-      next:'Compare the host description with the reviewed facts. Preserve human edits, correct stale test claims and re-read.'}
+      next:'Unverified. Preserve human edits and reconcile manually. Include the complete section, then re-read and require pr-sync verified.'}
   const body=facts.body.replace(current.block,()=>local)
   if(pr.host==='azure' && body.length>4000)return {...result,status:'manual',reason:'Azure description length',section:local}
   return {...result,status:'update',body,before:hash(facts.body),

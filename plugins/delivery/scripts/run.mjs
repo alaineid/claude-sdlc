@@ -6,7 +6,7 @@ import {delegate,missingWorker} from './delegation.mjs'
 import {implementing,pendingFollowup,clearFollowup} from '../hooks/invocation.mjs'
 import {dispatch} from './dispatch.mjs'
 import {planExport,detectProtected,protect} from './generated.mjs'
-import {brief,operational,operationalPlan,reconcileGap,requireOperations} from './review-context.mjs'
+import {brief,reviewEvidence,operational,operationalPlan,reconcileGap,requireOperations} from './review-context.mjs'
 import {initialBase,preview,confirm} from './bootstrap.mjs'
 import {configure,detectTests,testInvocation} from './test-policy.mjs'
 import {inPublication,linkCI,prepareDeployment,prepublish,preserveFinal,recordCI,reopen,verifiedHead} from './ci.mjs'
@@ -17,10 +17,12 @@ import {holdPush,requirePushPass} from './push-condition.mjs'
 import {handoff} from './handoff.mjs'
 import {active,load,project,revision,save,snapshot,hash,usage} from './store.mjs'
 import {prPreparation,renderPublication} from './pr-assistant.mjs'
+import {prepareFile} from './pr-file.mjs'
 import {readFacts,refresh,completion} from './pr-state.mjs'
 import {prRemote} from './pr-remote.mjs'
 import {sessionTitle} from './session-title.mjs'
-import {classify,plan} from './policy.mjs'
+import {timing} from './timing.mjs'
+import {classify,plan,complexityAdvice} from './policy.mjs'
 import {planRepairs,resolveBatch,extendRepair,repairProgress,currentRepair,updateRepair,checkRepairEvidence} from './repairs.mjs'
 import {recordSource} from './tester-source.mjs'
 import {checkReview,freeze,invalidate,progress,revise,stage} from './rounds.mjs'
@@ -103,6 +105,7 @@ function main([op,...args]) {
     const routingAdvice=run.required.includes('security-reviewer') && run.required.includes('compatibility-reviewer')?
       'Use Risk: high for architecture, diagnosis or implementation that decides public API trust, identity or retry semantics. Route bounded support tasks separately using routes.json.':undefined
     return {...run,initialBase:initialBase(p,run),sessionTitle:sessionTitle(run.goal,run.ticketScope?.[0]),progress:progress(run),routingAdvice,
+      complexityAdvice:run.tier==='simple'?complexityAdvice([run.goal,...run.criteria]):undefined,
       beforeImplement:'Finish any required, permitted baseline checks before implement. Registered gates belong to the independent tester after final.'}
   }
   const [id,arg,...rest]=args
@@ -117,8 +120,8 @@ function main([op,...args]) {
       const {order,...input}=plan
       return input
     }
-    requireValue(arg && !rest.length,'Supply --agent, an explicit fallback or one quoted PR-ORDER line.')
-    const output=renderPublication(p,run,summary,agents,arg)
+    requireValue(arg && (!rest.length || rest.length===1 && /^--template=.+$/.test(rest[0])),help(op).usage)
+    const output=renderPublication(p,run,summary,agents,arg,rest[0]?.slice(11))
     if(output.prepared)save(p,run)
     return output
   }
@@ -127,6 +130,10 @@ function main([op,...args]) {
     const facts=readFacts(arg)
     requireValue(op==='pr-sync'?!rest.length:rest.length===2 && ['capture','restore','verify'].includes(rest[0]),help(op).usage)
     const result=op==='pr-sync'?refresh(run,facts):completion(run,facts,...rest)
+    if(op==='pr-sync'){
+      if(result.status==='update')Object.assign(result,prepareFile(p,run,result.body))
+      else delete run.publicationText.payload
+    }
     save(p,run)
     return result
   }
@@ -143,7 +150,7 @@ function main([op,...args]) {
     if(run.publicationFlow && run.pr && !run.mergedAt)
       summary.prDescription=run.publicationText?.head===run.pr.head && run.publicationText.confirmed?'verified':'pending pr-sync'
     const tester=checks(p,run,agents)
-    return {run:summary,deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run),progress:progress(run),agents,checks:tester}
+    return {run:summary,commandTiming:timing(run.session),deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run),progress:progress(run),agents,checks:tester}
   }
   if(['sync','postcheck','postresult','monitor'].includes(op)){
     let response
@@ -190,11 +197,13 @@ function main([op,...args]) {
     if(p.git && !run.pr) requireValue(revision(p).head===rest[1],'PR head differs from local committed work')
     const pr=run.ci && run.phase!=='complete'?linkCI(p,run,arg,...rest):link(run,arg,...rest)
     if(p.git && !run.ci && !pr.remote)pr.remote=prRemote(p.root,pr.url)
+    // Create payloads must never overwrite human notes on an existing PR.
+    if(run.publicationText)delete run.publicationText.payload
     save(p,run)
     const publicationCheck={action:run.ci?.previousPR?'refresh-existing':'verify-created',head:pr.head,
       next:'Read the current PR into a private JSON file and use pr-sync. Preserve edits. Verify the updated body before restoring autocomplete.',
       azure:pr.host==='azure'?'Capture completion options while enabled. Never reset them with a partial CLI update.':undefined}
-    return {id,phase:run.phase,...pr,publicationCheck,results:results(p,run,checks(p,run,usage(p,id))),
+    return {id,phase:run.phase,...pr,publicationCheck,commandTiming:timing(run.session),results:results(p,run,checks(p,run,usage(p,id))),
       ...(run.ci?.deploymentOnly?{deploymentOnly:true,postMerge:followup(run),next:'verify-required-builds-before-deployment'}:{}),
       ciReconcile:reconcileCommand(run),
       pendingReceipts:pendingReceipts(run),watch:monitorStatus(p,run),progress:progress(run)}
@@ -571,7 +580,7 @@ function main([op,...args]) {
   const publicationAdvice=next?.startsWith('publish-ready-pr')?
     'Dispatch pr-agent once, then render pr-text --agent on the committed head. '+(run.ci?.previousPR?
       'Refresh the existing PR description with pr-sync. Keep the original URL and target. Do not create a second PR. ':
-      'Create one ready PR and verify its description with pr-sync. ')+
+      'Create one ready PR with the returned bodyFile and require pr-sync verified. ')+
     help('link').usage+'. Use separate git -c core.fsmonitor=false add, commit and push calls with normal hooks in the foreground. After a hook denial inspect state and report the blocker. Never repeat an unchanged denial. Check for an existing PR first. '+(run.ci?.previousPR?'':'On Azure use az repos pr create --draft false with explicit organization, project, repository and branches. ')+'Verify the published head before retrying.':undefined
   const exclusions=gateOwner?developerExclusions(run,op==='implement'?rest:[arg,...rest]):undefined
   const tester=checks(p,run,agents)
@@ -580,7 +589,7 @@ function main([op,...args]) {
   if(op==='rebind' || op==='retry')launches[Number(rest[0].slice(1))-1]=rest[op==='rebind'?1:2]
   const overlap=['verify','finish','prepublish'].includes(op) && p.git?
     overlaps(p.root,run.baseline.head,run.candidate?.head,Object.keys(run.manifest?.paths??{}).concat(op==='verify'?[]:originalPaths)):undefined
-  return {id,phase:run.phase,next,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
+  return {id,phase:run.phase,next,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
     missingSources:op==='acceptance'?missingSources(run):undefined,
     ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
     pushConditions:run.pushConditions,followUps:run.followUps,gateCount:run.work?.gates.length,candidate:run.candidate,required:run.required,criteria:run.criteria,agents:run.workflowVersion>=6 && op!=='finish'?undefined:agents}

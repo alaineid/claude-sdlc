@@ -107,7 +107,7 @@ function hook(event, env = {}) {
 
 test('routing and local usage hooks are scoped', () => {
   const hooks = json('hooks/hooks.json').hooks
-  assert.deepEqual(Object.keys(hooks), ['PreToolUse','SessionStart','SubagentStart','SubagentStop','UserPromptSubmit','PostToolUse','PostToolUseFailure'])
+  assert.deepEqual(Object.keys(hooks), ['PreToolUse','SessionStart','SubagentStart','SubagentStop','UserPromptSubmit','PostToolUse','Stop','PostToolUseFailure'])
   assert.match(hooks.SessionStart[0].hooks[0].command,/hooks\/shell\.mjs/)
   assert.equal(hooks.SubagentStart[0].matcher, '^delivery:')
   assert.equal(hooks.SubagentStop[0].matcher, '^delivery:')
