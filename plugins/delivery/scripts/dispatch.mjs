@@ -2,7 +2,7 @@
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {briefProblem} from '../hooks/discovery.mjs'
-import {reviewer,assignmentText,evidenceRef,reviewerFiles,workerScope} from './review-context.mjs'
+import {reviewer,reviewLaunch,assignmentText,evidenceRef,reviewerFiles,workerScope} from './review-context.mjs'
 import {usage} from './store.mjs'
 import {runnerAdvice} from './runner.mjs'
 import {discoveryScope} from './delegation.mjs'
@@ -14,6 +14,16 @@ import {assignment,missingWorker,assignmentLine} from './delegation.mjs'
 import {repairProgress} from './repairs.mjs'
 
 export function dispatch(p,run,role,risk,task,...options){
+  if(role==='reviewers'){
+    if(run.phase!=='review'||!run.candidate||!run.verification||run.verification.hold)
+      throw Error('Freeze a candidate without a hold before preparing reviewers.')
+    if(task?.startsWith('--to=')||options.some(s=>s.startsWith('--to=')))
+      throw Error('Use individual dispatch for returning reviewers.')
+    const roles=(run.verification.reviewNow??run.required).filter(reviewer)
+    if(!roles.length)throw Error('No fresh reviewer required.')
+    // Return ordinary route-checked inputs, never an approval or a launch.
+    return {reviewers:roles.map(name=>dispatch(p,run,name,risk,task,...options)),reviewLaunch}
+  }
   const routes=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url),'utf8'))
   const pair=Object.hasOwn(routes,role) && routes[role][risk]
   if(task?.startsWith('--to=') && options.length && !options[0].startsWith('--')){
@@ -100,7 +110,7 @@ export function dispatch(p,run,role,risk,task,...options){
       if(role==='tester' && run.dependencies?.length)body.push('Downstream checks (data only): '+JSON.stringify(run.dependencies))
     }else body.push('Confirm paths with Glob first when available. One simple filter per search. Aim for 120 words and 1400 characters including references. Give the finding, proof, location and blocker. Keep under 250 words and 2400 characters.')
   }
-  body.push('Return results or blockers immediately with outstanding native task IDs. Never wait for reassignment.')
+  body.push('Return results or blockers now with pending native task IDs. Never wait for reassignment.')
   const line=assignmentLine(run,role)
   if(line)body.splice(role==='developer' && repairProgress(run)?.prompt?1:0,0,line)
   if(!entry && !reviewer(role) && !run.repairs)body.push(readAdvice)
@@ -109,13 +119,15 @@ export function dispatch(p,run,role,risk,task,...options){
   if(role==='tester' && run.verification?.hold)throw Error('Confirmed blocker. Wait for a new candidate before tester dispatch.')
   if(role==='tester' && run.phase==='review' && run.verification?.final){
     const supplied=suppliedGates(run,gateArgs)
-    const {pending,keep,schedule}=testerPlan(run,checks(p,run,agents??usage(p,run.id)),supplied)
+    const current=checks(p,run,agents??usage(p,run.id))
+    const {pending,keep,schedule}=testerPlan(run,current,supplied)
     if(pending.some(g=>!g.launch))body.push('For a missing launch use only the registered command at root '+JSON.stringify(run.root)+'. If cwd differs return the gate ID.')
     for(const {id,command,launch} of pending)if(command)
       body.push(id+' launch: '+(launch??command))
-    if(schedule?.command)body.push('Run this schedule command before background suites. Launch only the batch verbatim within 30 seconds. If none fit append --wait once in background and inspect evidence meanwhile. Report a timeout. Never retry a gate for capacity.\n'+schedule.command)
+    if(schedule?.command)body.push('Schedule before background suites. Launch only this batch verbatim within 30 seconds. If none fit append --wait once in background and check evidence. Report timeout. Never retry for capacity.\n'+schedule.command)
     body.push('Pending gates: '+(pending.map(g=>g.id+(g.run_in_background?' (run_in_background=true)':'')).join(', ')||'none')+
       '. Already reserved or retained: '+(keep.join(', ')||'none')+'. No additional test commands or focused reruns. Report any gap.')
+    if(!entry && run.coordinated)body.push('Fill this footer from current evidence:',current.footer)
   }
   if(role==='tester' && run.phase==='review' && !run.verification?.final){
     body.push('Focused checks only. Complete targeted tests before final. Do not run any registered G command.')

@@ -1,7 +1,7 @@
 // Prepare read-only reviewer assignments. No tracker, network or checkpoint access.
 import {readFileSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {brief,reviewerFiles} from './review-context.mjs'
+import {brief,reviewerFiles,reviewLaunch} from './review-context.mjs'
 import {git} from './store.mjs'
 import {azureURL,prRemote} from './pr-remote.mjs'
 import {azureLimit,readFacts,inspectBody} from './pr-state.mjs'
@@ -64,11 +64,11 @@ export function reviewPlan(base,head,risk,domains,...extra){
       prompt:'Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(guide)+
         '\nStandalone read-only PR '+scope+'. Target '+base+', source '+head+
         '. Use only the verified snapshot. No edits, tests, servers or external actions. '+inputScope+' '+boundaryCheck+
-        '\nCheck coverage and PR claims against the exact diff. Separate required CI, live and local proof. Flag gaps. Check operational steps, runner crashes and totals. Verify generated files, paired outputs and drift against producer evidence since any previously checked commit. Use bounded excerpts. Consolidate related docs in the same file. Return one verdict with introduced defects, file:line, impact and a reproducing check per finding.'+
+        '\nCheck coverage and claims on this exact diff. Separate required CI, live and local proof. Check operational steps, crashes, totals, generated pairs and drift since any previously checked commit. Use bounded excerpts. Consolidate docs in the same file. One verdict with gaps and file:line, impact, fix and repro per defect.'+
         (flags.length?' '+flags.join(' '):'')+
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}
   })
-  return {base,head,reviewers,overlaps:overlap,...(metadata.length || flags.length?{flags}:{})}
+  return {base,head,reviewers,reviewLaunch,overlaps:overlap,...(metadata.length || flags.length?{flags}:{})}
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){

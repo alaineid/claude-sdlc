@@ -17,7 +17,7 @@ Check generated files against trusted project instructions, declared outputs, pa
 1. Map each acceptance example to implementation and evidence. Identify omissions and unrelated changes.
 2. Inspect failure paths, affected callers, compatibility, user-visible behavior and test blind spots. Reproduce plausible issues or provide concrete scenarios with locations. Prioritize correctness over preferences.
 3. For verification.focus examine all changed paths, affected callers, related retries, reversed order and failure cases where relevant. Report connected gaps together. Preserve the current snapshot and independent review requirements.
-4. Return the verdict, findings by severity and outstanding uncertainty. An approval here is an internal check. It never satisfies a host approval requirement.
+4. Return the verdict, findings by severity and outstanding uncertainty. Give one compact entry per cause with file and line, trigger, observed impact, correction and regression check. Retain separate locations and Ops-gap lines. Skip the investigation narrative. General review covers the whole change. Specialists focus on their assigned risk. An approval here is an internal check. It never satisfies a host approval requirement.
 
 For a standalone `/review-pr`, stop after returning findings to the coordinator. Use the supplied PR revision and report missing evidence. Never perform repairs, publish feedback or change host or ticket state in this mode.
 

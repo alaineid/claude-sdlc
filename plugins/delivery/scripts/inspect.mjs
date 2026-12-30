@@ -8,7 +8,7 @@ import {project} from './store.mjs'
 
 const committedPaths='Use the verified diff for changed paths. Skip git ls-tree. For other paths at a commit, use inspect.mjs files <full-sha> only when needed. Search checkout-relative paths only. For Delivery guides use inspect.mjs docs <literal>.'
 export const checkoutAdvice='Use one command per Bash call. For authorized local status, branch, head and upstream use node '+JSON.stringify(fileURLToPath(import.meta.url))+' checkout once. Use separate host reads for PR revisions. Avoid branch listings, redundant -C, --git-dir and chains. Run timing separately. '+committedPaths
-export const readAdvice='Use git -c core.fsmonitor=false in the same checkout without -C. One command per call. Skip branch listings. '+committedPaths+' Check paths first. If Grep or Glob is absent use node '+JSON.stringify(fileURLToPath(import.meta.url))+' paths <relative...> or search <dir> <text> "*.ts" from root. Quote every filter, e.g. --include="*.cs". For timestamps use inspect.mjs stat <relative...> instead of stat -f or ls -lT.'
+export const readAdvice='Read known paths directly. One command per call. Use git -c core.fsmonitor=false in the same checkout without -C. Prefer the diff. Skip ls-tree. Quote filters. From root use node '+JSON.stringify(fileURLToPath(import.meta.url))+' with paths <relative...>, search <dir> <text> "*.ts", stat <relative...>, files <full-sha> or docs <literal>.'
 
 function safe(root,file){
   if(!file || file.length>512 || isAbsolute(file) || /^-|[\x00-\x1f\\]/.test(file) ||
@@ -23,7 +23,7 @@ function safe(root,file){
 
 // Only local state, never remote proof. One fixed Git read. No optional
 // locks, lazy fetches, checkout changes, shell, user options or remote URLs.
-function checkout(root){
+export function checkout(root){
   let raw
   try{
     raw=execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','status',

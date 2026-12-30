@@ -39,6 +39,13 @@ function text(value,max=500) {
   requireValue(typeof value==='string' && value.trim() && value.length<=max && !/[\x00-\x1f]/.test(value),'Use a nonempty single-line summary of at most '+max+' characters')
   return value.trim()
 }
+function syncDescription(p,run,facts){
+  const result=refresh(run,facts)
+  if(result.status==='update')Object.assign(result,prepareFile(p,run,result.body))
+  else delete run.publicationText.payload
+  return result
+}
+
 function main([op,...args]) {
   if(['--help','-h','help'].includes(op))return help(args[0])
   if(args.length===1&&args[0]==='--help')return help(op)
@@ -129,11 +136,7 @@ function main([op,...args]) {
     requireValue(run.pr && !run.mergedAt && ['build-feature','fix-bug'].includes(run.kind),'Need an open linked implementation PR.')
     const facts=readFacts(arg)
     requireValue(op==='pr-sync'?!rest.length:rest.length===2 && ['capture','restore','verify'].includes(rest[0]),help(op).usage)
-    const result=op==='pr-sync'?refresh(run,facts):completion(run,facts,...rest)
-    if(op==='pr-sync'){
-      if(result.status==='update')Object.assign(result,prepareFile(p,run,result.body))
-      else delete run.publicationText.payload
-    }
+    const result=op==='pr-sync'?syncDescription(p,run,facts):completion(run,facts,...rest)
     save(p,run)
     return result
   }
@@ -192,18 +195,31 @@ function main([op,...args]) {
     return {id,phase:run.phase,receipt,pendingReceipts:pendingReceipts(run)}
   }
   if(op==='link') {
-    requireValue(rest.length===2,'Expected PR URL, base and head. '+help('link').usage)
+    const combined=rest.length===3 && rest[2].startsWith('--pr-facts=')
+    requireValue(rest.length===2 || combined,'Expected PR URL, base and head. '+help('link').usage)
+    let facts
+    if(combined){
+      requireValue(!run.mergedAt && !run.pr && !run.ci?.previousPR,'Use separate pr-sync for an existing PR.')
+      facts=readFacts(rest.pop().slice(11))
+      requireValue(facts?.isDraft===false && typeof facts.status==='string' && /^(open|opened|active)$/i.test(facts.status),
+        'Verify an open, non-draft PR with status and isDraft before linking.')
+    }
     if(run.bootstrap?.status==='confirmed')requireValue(rest[0]===run.bootstrap.target,'Verify the PR target against the approved initial branch')
     if(p.git && !run.pr) requireValue(revision(p).head===rest[1],'PR head differs from local committed work')
     const pr=run.ci && run.phase!=='complete'?linkCI(p,run,arg,...rest):link(run,arg,...rest)
     if(p.git && !run.ci && !pr.remote)pr.remote=prRemote(p.root,pr.url)
     // Create payloads must never overwrite human notes on an existing PR.
     if(run.publicationText)delete run.publicationText.payload
+    // Validate the exact PR and rendered candidate before saving either result.
+    const prSync=combined?syncDescription(p,run,facts):undefined
     save(p,run)
     const publicationCheck={action:run.ci?.previousPR?'refresh-existing':'verify-created',head:pr.head,
-      next:'Read the current PR into a private JSON file and use pr-sync. Preserve edits. Verify the updated body before restoring autocomplete.',
+      next:prSync?.status==='verified'?'Description verified on this head. Recheck if changed.':
+        prSync?.next??'Read the current PR into a private JSON file and use pr-sync. Preserve edits. Verify the updated body before restoring autocomplete.',
       azure:pr.host==='azure'?'Capture completion options while enabled. Never reset them with a partial CLI update.':undefined}
-    return {id,phase:run.phase,...pr,publicationCheck,commandTiming:timing(run.session),results:results(p,run,checks(p,run,usage(p,id))),
+    const agents=usage(p,id)
+    const agentTiming=agents.map(({role,model,effort,seconds,estimatedUSD})=>({role,model,effort,seconds,estimatedUSD}))
+    return {id,phase:run.phase,...pr,publicationCheck,prSync,agentTiming,commandTiming:timing(run.session),results:results(p,run,checks(p,run,agents)),
       ...(run.ci?.deploymentOnly?{deploymentOnly:true,postMerge:followup(run),next:'verify-required-builds-before-deployment'}:{}),
       ciReconcile:reconcileCommand(run),
       pendingReceipts:pendingReceipts(run),watch:monitorStatus(p,run),progress:progress(run)}
@@ -583,9 +599,9 @@ function main([op,...args]) {
     ? 'Independent tester only after final. No coordinator or developer baseline launches of registered commands. Use the tester result for the final comparison.'
     : undefined
   const publicationAdvice=next?.startsWith('publish-ready-pr')?
-    'Dispatch pr-agent once, then render pr-text --agent on the committed head. '+(run.ci?.previousPR?
+    'Dispatch pr-agent once alongside independent local preparation. Render pr-text --agent on the committed head. Reuse its checkout while unchanged. '+(run.ci?.previousPR?
       'Refresh the existing PR description with pr-sync. Keep the original URL and target. Do not create a second PR. ':
-      'Create one ready PR with the returned bodyFile and require pr-sync verified. ')+
+      'Create one ready PR with the returned bodyFile and require pr-sync verified. For a fresh open non-draft snapshot include --pr-facts on link and check prSync.status instead of repeating pr-sync. ')+
     help('link').usage+'. Use separate git -c core.fsmonitor=false add, commit and push calls with normal hooks in the foreground. After a hook denial inspect state and report the blocker. Never repeat an unchanged denial. Check for an existing PR first. '+(run.ci?.previousPR?'':'On Azure use az repos pr create --draft false with explicit organization, project, repository and branches. ')+'Verify the published head before retrying.':undefined
   const exclusions=gateOwner?developerExclusions(run,op==='implement'?rest:[arg,...rest]):undefined
   const tester=checks(p,run,agents)

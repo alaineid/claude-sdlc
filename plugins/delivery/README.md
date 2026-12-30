@@ -4,6 +4,12 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.16
+
+All three commands prepare independent reviewers together and group findings by cause. Each reviewer keeps its own model, effort, evidence and verdict. `/review-pr` stays read-only and rechecks the PR revisions before reporting.
+
+`/build-feature` and `/fix-bug` send shorter assignments and include the current signoff template for the final tester. After commit, `pr-text` includes a local checkout snapshot. For a new ready PR, `link` can verify the description from the same fresh host readback with `--pr-facts=<absolute JSON path>`. Check `prSync.status` for verification. Existing PRs still use separate `pr-sync`. Normal Git hooks, review, test gates and host checks still apply.
+
 ## Delivery 1.11.15
 
 All three commands check for a direct empty input regression when a changed collection accepts zero items. Otherwise they check the smallest valid size. A filtered nonempty example covers a different case. Standalone PR review stays read-only and identifies missing proof separately from bugs.

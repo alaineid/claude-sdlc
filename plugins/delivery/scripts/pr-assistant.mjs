@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
-import {git,hash,revision} from './store.mjs'
+import {git,hash} from './store.mjs'
+import {checkout} from './inspect.mjs'
 import {prepareFile,insertSection} from './pr-file.mjs'
 import {azureLimit,section} from './pr-state.mjs'
 import {onAzure} from './pr-remote.mjs'
@@ -91,7 +92,7 @@ export function renderPublication(p,run,summary,agents,choice,template){
   const preview=prText(run,summary,order)
   if(choice==='--agent' && worker.normalizedPrefix)preview.normalizedPrefix=true
   if(!fallback && order!==worker?.order)return {...preview,prepared:false}
-  const {head,branch}=revision(p)
+  const local=checkout(p.root),{head,branch}=local
   if(!head || branch!==run.candidate.branch)throw Error('Render the final text on the committed task branch.')
   if(run.ci?.tree)checkCommit(p,run,run.ci.tree,head)
   const block=section(preview.body,head),body=insertSection(template,block)
@@ -101,6 +102,6 @@ export function renderPublication(p,run,summary,agents,choice,template){
   const same=old?.head===head && old.token===preview.candidate
   run.publicationText={head,token:preview.candidate,session:run.session,text:preview.body,
     previous:same?old.previous:old?.confirmed,via:fallback?choice.slice(11):worker.agent}
-  return {...preview,prepared:true,head,via:run.publicationText.via,body,...prepareFile(p,run,body),
-    next:'Use --body-file with the absolute bodyFile unchanged where supported, including on retry. Otherwise send its exact contents as data. Check for an existing PR first. Require pr-sync verified after readback.'}
+  return {...preview,prepared:true,head,checkout:local,via:run.publicationText.via,body,...prepareFile(p,run,body),
+    next:'Use --body-file with the absolute bodyFile unchanged where supported, including on retry. Otherwise send its exact contents as data. Check for an existing PR first. Reuse checkout for unchanged local state only. Require pr-sync verified after readback, optionally via link --pr-facts=<absolute JSON path>.'}
 }

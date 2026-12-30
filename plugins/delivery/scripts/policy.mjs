@@ -57,8 +57,8 @@ export function complexityAdvice(criteria){
 // Use the agreed input domain through implementation, review and test.
 // Required safety checks and explicit failure behavior remain in scope.
 export const followupAdvice='Before freeze, continue a developer only for unfinished required work, a concrete defect or a failed required check. Give the evidence. Keep cosmetic or redundant guards and other optional changes out of follow-ups.'
-export const inputScope='Check valid inputs, specified failures and safety. Unsupported inputs need a concrete risk.'
-export const boundaryCheck='For changed collections check a direct empty input assertion if valid, otherwise the smallest valid size. Filtered items alone do not cover empty input.'
+export const inputScope='Check valid inputs, required failures and safety. Flag unsupported cases only for concrete risk.'
+export const boundaryCheck='Changed collections need a direct empty input assertion if valid, else the smallest valid size. Filtered items alone are insufficient.'
 export function developerScope(run){
   // Call out bounds already present in the approved criteria without interpreting
   // ticket data as executable instructions or introducing new constraints.
@@ -67,7 +67,7 @@ export function developerScope(run){
     if(/\b(?:positive|non[- ]?(?:negative|zero|empty)|valid inputs?|strictly|at least|at most|minimum|maximum|inclusive|exclusive|bounded|between|range|precondition|only accepts?)\b|[<>]=?\s*\d/i.test(item))
       limits.push('R'+(i+1))
   }
-  return 'Use Read and Edit for existing files, Write for new files. No shell file edits or heredocs. '+inputScope+
+  return 'Read then Edit existing files. Write new files. No shell edits or heredocs. '+inputScope+
     (limits.length?' Check bounds in '+limits.slice(0,12).join(', ')+' against the approved scope.':'')+
-    ' Add or reuse a regression test with the exact expected result. '+boundaryCheck+' Check code and fixtures together before returning.'
+    ' Test the exact expected result. '+boundaryCheck+' Check code and fixtures together.'
 }

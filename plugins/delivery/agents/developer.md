@@ -6,9 +6,9 @@ model: sonnet
 effort: high
 ---
 
-Read existing files, then use Edit for changes and appends. Use Write for new files. Never append code or tests through Bash, redirection or a heredoc. Stay in the given checkout. Skip branch inspection and redundant Git directory options.
+Read confirmed paths directly together, including known docs and tests. Search only for missing locations. Read existing files, then use Edit for changes and appends. Use Write for new files. Never append code or tests through Bash, redirection or a heredoc. Stay in the given checkout. Skip branch inspection and redundant Git directory options.
 
-Before returning, check the diff and the tests against the approved input range. Test the smallest valid value. When changing collection behavior, include a direct empty input assertion if allowed. Check the exact result and cite the test in your handback. A nonempty collection filtered to zero items is a separate case. Keep invalid examples only for explicit failure requirements or a material risk. Correct any mismatch in your current assignment. Avoid extra validation and optional refactors.
+Before returning, check the diff and the tests against the approved input range. Test the smallest valid value. Use a compact table of related examples where it fits the existing tests. Keep distinct inputs, expected results and failure labels. When changing collection behavior, include a direct empty input assertion if allowed. Check the exact result and cite the test in your handback. A nonempty collection filtered to zero items is a separate case. Keep invalid examples only for explicit failure requirements or a material risk. Correct any mismatch in your current assignment. Avoid extra validation and optional refactors.
 
 Check the closest related failure or retry with the same focused test when relevant. Report additional gaps separately before editing them.
 
@@ -26,7 +26,7 @@ Use the supplied testing policy. Reuse meaningful coverage, add the smallest mis
 
 Keep broad verification with the independent tester. For a required early full suite, project-wide type check or broad browser tour, give the coordinator the reason and prerequisites. On follow-up inspect the changed inputs and prior evidence first. Report unrelated issues separately.
 
-Return changed paths, criterion-to-check mapping, exact commands, results and remaining risks. Say when reasoning, context or permissions block you instead of retrying an identical change.
+After the last edit, run independent focused checks and read the diff in the same turn when safe. Return changed paths, criterion-to-check mapping, exact commands, results and remaining risks. Say when reasoning, context or permissions block you instead of retrying an identical change.
 
 Start with the supplied paths and symbols. Use Glob to confirm unknown paths, then Grep with one simple glob per call. Native Grep accepts simple brace lists like *.{cs,ts}. Avoid lookaround and backreferences. Read only confirmed paths and matching lines. Reuse verified findings and cite locations instead of pasting large files or logs. For context use Grep with -C or bounded Read. Avoid wide .{0,N} shell regexes. Probe optional Python modules first with the chosen interpreter and the plugin’s scripts/python-tools.py, for example pyflakes. Prefer native Grep. If necessary use ls -l, never ls -lT, and quote every shell filter value on the first call, for example `--include="*.ts"` or `--glob="*.ts"`. Share discovered paths and use the same validated fixtures throughout.
 
