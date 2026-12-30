@@ -6,8 +6,9 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {nativeFilter} from '../hooks/globs.mjs'
 import {project} from './store.mjs'
 
-export const checkoutAdvice='Use one command per Bash call. For authorized local status, branch, head and upstream use node '+JSON.stringify(fileURLToPath(import.meta.url))+' checkout once. Use separate host reads for PR revisions. Avoid branch listings, redundant -C, --git-dir and chains. Run timing separately.'
-export const readAdvice='Use git -c core.fsmonitor=false in the same checkout without -C. One command per call. Skip branch listings. Check paths first. If Grep or Glob is absent use node '+JSON.stringify(fileURLToPath(import.meta.url))+' paths <relative...> or search <dir> <text> "*.ts" from root. Quote every filter, e.g. --include="*.cs". For timestamps use inspect.mjs stat <relative...> instead of stat -f or ls -lT.'
+const committedPaths='Use the verified diff for changed paths. Skip git ls-tree. For other paths at a commit, use inspect.mjs files <full-sha> only when needed.'
+export const checkoutAdvice='Use one command per Bash call. For authorized local status, branch, head and upstream use node '+JSON.stringify(fileURLToPath(import.meta.url))+' checkout once. Use separate host reads for PR revisions. Avoid branch listings, redundant -C, --git-dir and chains. Run timing separately. '+committedPaths
+export const readAdvice='Use git -c core.fsmonitor=false in the same checkout without -C. One command per call. Skip branch listings. '+committedPaths+' Check paths first. If Grep or Glob is absent use node '+JSON.stringify(fileURLToPath(import.meta.url))+' paths <relative...> or search <dir> <text> "*.ts" from root. Quote every filter, e.g. --include="*.cs". For timestamps use inspect.mjs stat <relative...> instead of stat -f or ls -lT.'
 
 function safe(root,file){
   if(!file || file.length>512 || isAbsolute(file) || /^-|[\x00-\x1f\\]/.test(file) ||
@@ -48,8 +49,51 @@ function checkout(root){
     upstream:fields.get('upstream')??null,aheadBehind:fields.get('ab'),dirty,changes,truncated}
 }
 
+// Compare a fixed commit with the repository's empty tree. No checkout,
+// index, remote lookup, filters or replacement refs supply file names.
+function files(root,args){
+  const input=[...args]
+  const commit=input.shift()?.toLowerCase()
+  const option=input.at(-1)?.match(/^--offset=(0|[1-9]\d{0,7})$/)
+  if(option)input.pop()
+  const offset=Number(option?.[1]??0)
+  const prefix=input[0]
+  if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || input.length>1 ||
+     (prefix!==undefined && (prefix.length>512 || /^-|[:\\\x00-\x1f]/.test(prefix) ||
+       prefix.split('/').some(s=>!s || ['.','..','.git'].includes(s.toLowerCase())))))
+    throw Error('Use files <full-sha> [literal checkout-relative directory] [--offset=N].')
+  const deadline=performance.now()+5000
+  const read=(...argv)=>{
+    const timeout=Math.ceil(deadline-performance.now())
+    if(timeout<=0)throw Error('Timed out')
+    return execFileSync('git',['--no-optional-locks','--no-replace-objects','--literal-pathspecs',
+      '-c','core.fsmonitor=false',...argv],{cwd:root,timeout,maxBuffer:4194304,input:Buffer.alloc(0),
+      env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},stdio:['pipe','pipe','pipe']})
+  }
+  try{
+    // No -w. Let Git choose the object format, including SHA-256 repositories.
+    const empty=read('hash-object','-t','tree','--stdin').toString().trim()
+    if(empty.length!==commit.length || read('cat-file','-t',commit).toString().trim()!=='commit')
+      throw Error('Missing exact commit')
+    const raw=read('diff','--no-ext-diff','--no-textconv','--no-renames','--no-relative',
+      '--ignore-submodules=none','--name-only','-z',empty,commit,'--',...input)
+    const names=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw).split('\0').filter(Boolean)
+    const paths=names.slice(offset,offset+40)
+    const next=offset+paths.length
+    return {status:'available',commit,prefix,total:names.length,paths,truncated:next<names.length,
+      nextOffset:next<names.length?next:undefined}
+  }catch{
+    return {status:'unavailable',commit,prefix,
+      next:'Cannot verify a bounded local inventory. Use a narrower directory or authorized host reads at this commit. Report missing coverage.'}
+  }
+}
+
 function inspect(op,...args){
   const {root,git}=project(process.cwd())
+  if(op==='files'){
+    if(!git)throw Error('Use files in the intended repository.')
+    return files(root,args)
+  }
   if(op==='checkout'){
     if(args.length || !git)throw Error('Use checkout alone in an existing Git worktree.')
     return checkout(root)

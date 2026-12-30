@@ -15,7 +15,7 @@ const plugin=fileURLToPath(new URL('../plugins/delivery/',import.meta.url))
 const home=realpathSync(mkdtempSync(join(tmpdir(),'delivery-git-')))
 const cwd=mkdtempSync(join(home,'repo-'))
 const key='sk-ant-local-only'
-let round,kind,toolResult,noticed
+let round,kind,toolResult,noticed,fileProbe
 const stage='git -c core.fsmonitor=false add -- probe.cjs'
 const server=createServer(async(req,res)=>{
   if(req.url.split('?')[0]!=='/v1/messages'||req.headers['x-api-key']!==key)return res.writeHead(404).end()
@@ -23,7 +23,7 @@ const server=createServer(async(req,res)=>{
   let use,input,text
   if(!round++){
     use='Bash'
-    input=kind==='timeout'?{command:stage,description:'Stage the fixture'}:{command:kind==='review-pr'?'git config --get core.fsmonitor':'node probe.cjs',description:'Read effective Git runtime settings'}
+    input=fileProbe?{command:fileProbe,description:'Check committed paths'}:kind==='timeout'?{command:stage,description:'Stage the fixture'}:{command:kind==='review-pr'?'git config --get core.fsmonitor':'node probe.cjs',description:'Read effective Git runtime settings'}
   }else{
     if(kind==='timeout'){
       noticed||=JSON.stringify(messages).includes('Delivery rechecked the local tree and index')
@@ -96,6 +96,31 @@ try{
   assert.ok(noticed || stdout.includes('Delivery rechecked the local tree and index'),
     'The CLI did not report an independent check after a hook timeout')
   console.log('Timed-out preflight was followed by a local publication recheck')
+
+  // Resolve paths at a commit that differs from both checkout and index.
+  // No broad Git or shell permission in these sessions.
+  git('-c','core.fsmonitor=false','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture')
+  const commit=git('rev-parse','HEAD')
+  git('-c','core.fsmonitor=false','mv','probe.cjs','unpublished.cjs')
+  fileProbe='node "'+join(plugin,'scripts/inspect.mjs')+'" files '+commit
+  for(kind of ['build-feature','fix-bug','review-pr']){
+    round=0
+    toolResult=undefined
+    const check=promisify(execFile)('claude',['--session-id',randomUUID(),'--plugin-dir',plugin,'--strict-mcp-config',
+      '--setting-sources','','--no-session-persistence','--prompt-suggestions','false','--model','sonnet',
+      '--permission-mode','dontAsk','--tools','Bash','--allowedTools','Bash(node:*)','--print',
+      kind==='review-pr'?'/review-pr https://github.com/example/orders/pull/42':'/'+kind+' --local order'],
+      {cwd,env,timeout:25000})
+    check.child.stdin.end()
+    await check
+    assert.ok(toolResult && !toolResult.is_error,JSON.stringify(toolResult))
+    const output=typeof toolResult.content==='string'?toolResult.content:toolResult.content.map(b=>b.text).join('')
+    const paths=JSON.parse(output)
+    assert.equal(paths.commit,commit)
+    assert.deepEqual(paths.paths,['probe.cjs'])
+    assert.equal(git('-c','core.fsmonitor=false','ls-files'),'unpublished.cjs')
+    console.log(kind,'verified committed paths with restricted tool permissions')
+  }
 }finally{
   server.close()
   rmSync(home,{recursive:true,force:true})

@@ -17,6 +17,7 @@ function inspection({tool_name,tool_input}){
   if(tool_name!=='Bash' || typeof tool_input.command!=='string')return false
   const cmd=tool_input.command.trim().replace(/ 2>\/dev\/null(?= |$)/g,'')
   if(/[<>\n]/.test(cmd) || /\bsed\s+-\w*i/.test(cmd))return false
+  if(/^node\s+(?:"[^"]*\/inspect\.mjs"|'[^']*\/inspect\.mjs'|\S*\/inspect\.mjs)\s+files\s/.test(cmd))return true
   return searchCommand(cmd) || /^(?:\S*\/)?(?:sed|grep|rg|ugrep|cat|ls|find|head|tail|wc|awk|nl|git\s+(?:(?:--no-optional-locks|--no-pager|-c\s+core\.fsmonitor=false)\s+)*(?:show|log|diff|grep|status|ls-files))(?:\s|$)/.test(cmd)
 }
 
