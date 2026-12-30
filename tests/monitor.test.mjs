@@ -178,3 +178,23 @@ test('changing identity, host errors and unmerged closure return safe fallback i
     assert.ok(['error','ended'].includes(status()))
   }
 })
+
+for(const kind of ['build-feature','fix-bug'])test(kind+' recognizes verified combined links once and respects watch opt-outs',async t=>{
+  const {persist,event,status}=fixture(t,kind)
+  persist({publicationText:{head,confirmed:'verified'}})
+  const e=event()
+  const linked=JSON.parse(e.tool_response.stdout)
+  const combined=(mode='',patch={})=>({...e,
+    tool_input:{command:e.tool_input.command+' "--pr-facts=/tmp/PR facts.json"'+mode},
+    tool_response:{stdout:JSON.stringify({...linked,prSync:{url,head,base,status:'verified',...patch}})}})
+  let lookups=0
+  const fetch=()=>{lookups++;return merged}
+  for(const bad of [combined(' --monitor=native'),combined(' --monitor=manual'),combined(' --monitor=auto'),
+      combined('',{status:'manual'}),combined('',{head:merge}),combined(' --invalid')])
+    assert.equal(await mergeWatch(bad,fetch),undefined)
+  assert.equal(lookups,0)
+  assert.match(await mergeWatch(combined(),fetch),/--sync/)
+  assert.equal(await mergeWatch(combined(),fetch),undefined)
+  assert.equal(status(),'merged')
+  assert.equal(lookups,1)
+})

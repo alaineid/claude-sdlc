@@ -10,7 +10,7 @@ import {project} from '../scripts/store.mjs'
 import {publicationProblem} from './publication.mjs'
 import {scopeShell} from './shell.mjs'
 import {implementing,reviewing,pendingFollowup} from './invocation.mjs'
-import {capacityRead,evidenceRead,finalGitRead} from './evidence.mjs'
+import {capacityRead,evidenceRead,finalGitRead,supportRead,inspectionRead} from './evidence.mjs'
 
 const azureCreate='Check for a matching PR first. For creation use az repos pr create with explicit organization, project, repository, source and target, and --draft false. Read back the PR before any retry.'
 const discover='An input path is missing. Use Glob first. If Glob is unavailable use inspect.mjs paths from the worktree root or a scoped directory listing. Use Grep or Read on the discovered paths. Check all intended inputs before drawing conclusions.'
@@ -42,7 +42,7 @@ function shell(command,cwd,inspection) {
   if(command.includes('--test-shard=') && /\]\s*=\s*\$!/.test(command) && /\bwait\s+\$\w+\[/.test(command))
     return 'Launch each test shard in its own background Bash call and collect its exit status via completion notifications. Shell PID arrays vary across shells.'
   if(/[\r\n]/.test(command))return
-  if(/^\s*stat\s+-f\s+['"]?%/.test(command))return 'The stat -f format varies between BSD and GNU. Use ls -l on confirmed paths or read the prior result directly.'
+  if(/^\s*stat\s+-f\s+['"]?%/.test(command))return 'The stat -f format varies between BSD and GNU. Use inspect.mjs stat <relative paths> for checkout timestamps or read existing evidence.'
   if(/(?:^|[;&]\s*)az +devops +invoke\b/i.test(command) && / --area[ =]git\b/i.test(command) &&
      / --resource[ =]pullrequests\b/i.test(command) && / --http-method[ =]post\b/i.test(command))
     return azureCreate
@@ -97,7 +97,7 @@ function shell(command,cwd,inspection) {
   if(tool==='cat'||tool==='ls'){
     if(tool==='ls' && (args[0]==='-lT' && args[1] && !/^\d+$/.test(args[1]) ||
         args[0]==='-l' && args[1]==='-D' && args[2]?.includes('%')))
-      return 'Use ls -l on confirmed paths. Timestamp flags differ between GNU and BSD tools.'
+      return 'Use inspect.mjs stat <relative paths> for checkout timestamps or plain ls -l on confirmed paths. Timestamp flags differ between GNU and BSD tools.'
     for(const arg of args){
       if(arg==='-' || /^-[alhnd]+$/.test(arg))continue
       if(arg.startsWith('-'))return
@@ -217,6 +217,12 @@ async function workPolicy(event){
     if(!run && !isolated)return fallback
     if(bash && /^\s*node\s+(?:"[^"]*\/schedule\.mjs"|'[^']*\/schedule\.mjs'|\S*\/schedule\.mjs)\s/.test(tool_input.command) && reviewing(event))
       return 'Standalone PR review is read-only. Never reserve test capacity or start suites.'
+    if(bash && reviewing(event)){
+      const {testInvocation}=await import('../scripts/test-policy.mjs')
+      if(testInvocation(tool_input.command) || /^Support:\s/.test(tool_input.description??'') && !supportRead(tool_input.command) && !inspectionRead(tool_input.command) ||
+         /(?:^|[;&|]\s*)\s*(?:node|python[\d.]*|ruby|perl|bash|sh)\s+(?:--input-type=\S+\s+)?(?:-[ec]|--eval)\b/.test(tool_input.command))
+        return 'Standalone PR review is read-only. Use the supplied evidence. Never run tests or inline scripts.'
+    }
     if(bash)scopeShell(session_id,p.root)
     if(bash){
       const problem=fetchProblem(tool_input.command) || monitorProblem(tool_input.command,cwd) || commandProblem(tool_input.command,cwd,shell)
@@ -304,7 +310,7 @@ async function policyForRun(p,run,event,inspection){
       }
       if(run.phase!=='review')return 'Wait for the coordinator to freeze a new candidate before testing.'
     }
-    if(run.work?.gates.length){
+    if(run.work?.gates.length || tester && run.exactTester && run.verification?.final){
       const {gateId,equivalentGate,reserve,validateGate}=await import('../scripts/checks.mjs')
       const key=run.workflowVersion>=3?gateId(command,p.root,cwd):hash(command.trim())
       const index=run.work.gates.indexOf(key)
@@ -330,13 +336,13 @@ async function policyForRun(p,run,event,inspection){
       if(index===-1 && tester && run.workflowVersion>=5 && run.verification.final){
         // A validated literal file search is evidence collection. Check exact
         // gates and equivalent commands first. Shell expressions still need review.
-        if(inspection.search || finalGitRead(run,command) || capacityRead(run,command))return
+        if(inspection.search || inspectionRead(command) || finalGitRead(run,command) || capacityRead(run,command))return
         const {testInvocation,liveTarget}=await import('../scripts/test-policy.mjs')
         if(testInvocation(command) && !liveTarget(run,event))
           return 'Only registered final tests may run now. Never relabel a test as Support: or repeat focused runs. Return any gap to the coordinator.'
         // Support calls are for setup and collecting results, never substitutes for a gate.
-        if(!/^Support:\s+\S/.test(event.tool_input.description??'') || broadCheck(command))
-          return 'This command does not match a registered final check. Use the exact G command or give the coordinator its ID and corrected command for rebind. Label only setup or evidence collection with Support: in the description.'
+        if(!/^Support:\s+\S/.test(event.tool_input.description??'') || !supportRead(command))
+          return 'This command does not match a registered final check. Use the exact G command or report the gap for rebind. Use Read for evidence. Support: cannot authorize scripts or a retry.'
       }
     }
     if(tester && run.workflowVersion>=3 && !run.verification.final && !run.verification.fullMutations && broadCheck(command))

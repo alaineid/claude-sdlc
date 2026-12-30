@@ -47,6 +47,11 @@ export function observeWorker(e){
     }
   }catch{ /* Optional diagnostics never affect permissions. */ }
 }
+// A live tester has a start record before its first usage row.
+export function workerRole(session,id){
+  if(!valid(session)||!valid(id))return
+  try{return read(join(directory(session),hash(id)))?.role}catch{return}
+}
 export function workers(session){
   const rows=[]
   if(!valid(session))return rows

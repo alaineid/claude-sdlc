@@ -38,16 +38,17 @@ function gitRead(args,head,root,final=false){
     const separator=args.indexOf('--')
     if(separator>=0){
       const paths=args.splice(separator).slice(1)
-      if(!paths.length || paths.length>32 || !args.includes('--stat') ||
+      if(!paths.length || paths.length>32 ||
         paths.some(path=>!/^[\w.][\w./ @+-]*$/.test(path) || path.split('/').some(s=>s==='..'||s.toLowerCase()==='.git')))return false
     }
     const rev=args.at(-1)
     if(rev==='HEAD' || (/^[a-f0-9]{7,64}$/i.test(rev) && head?.startsWith(rev)))args.pop()
     const summary=['--stat','--name-status','--name-only','--shortstat','--numstat']
-    if(!args.length || (args.length===1 && ['--cached','--staged'].includes(args[0])))return true
+    if(args.every(s=>['--cached','--staged','--no-ext-diff','--no-textconv','--no-color'].includes(s)))return true
     return args.some(s=>summary.includes(s)) && args.every(s=>summary.includes(s) ||
       ['--cached','--staged','--no-ext-diff','--no-textconv','--no-color'].includes(s))
   }
+  if(final && op==='worktree')return args.length===1 && args[0]==='list'
   if(op==='status')return args.every(s=>['-s','-sb','--short','--branch','--porcelain','--porcelain=v1'].includes(s))
   if(op==='rev-parse')return ['HEAD','--verify HEAD','HEAD HEAD^'].includes(args.join(' '))
   if(op==='show'){
@@ -68,6 +69,37 @@ export function capacityRead(run,command){
     !run.coordinated||id!==run.id||session!==run.session)return false
   if(keys.at(-1)==='--wait')keys.pop()
   return keys.length>0 && keys.every(k=>/^G[1-9]\d*$/.test(k)&&run.work?.capture?.[Number(k.slice(1))-1])
+}
+
+// Only the installed inspection helper, with literal arguments. A quoted
+// search term may legitimately contain parentheses or a wildcard filter.
+export function inspectionRead(command){
+  const match=/^node +(?:"([^"$\x60\\]+)"|'([^']+)'|([\w./-]+)) +(paths|search|stat|files|checkout|docs|glob)((?: +(?:[\w./:=+-]+|"[^"$\x60\\]*"|'[^']*'))*)$/.exec(command.trim())
+  return !!match && !/[\x00-\x1f]/.test(command) &&
+    (match[1]??match[2]??match[3])===fileURLToPath(new URL('../scripts/inspect.mjs',import.meta.url))
+}
+
+// Descriptions describe intent only. Accept a single bounded evidence read,
+// never a program, script, compound command or arbitrary interpreter flags.
+export function supportRead(command){
+  const [tool,...args]=words(command)
+  if(tool==='pwd')return !args.length
+  if(['node','python','python3','dotnet','go','npm','java'].includes(tool))
+    return args.length===1 && args[0]==='--version'
+  if(tool==='ls' && ['-l','-la','-al'].includes(args[0]))args.shift()
+  if(['head','tail'].includes(tool) && args[0]==='-n' && /^[1-9]\d?$/.test(args[1]))args.splice(0,2)
+  const literal=path=>/^[\w./][\w./ @+-]*$/.test(path) && !path.split('/').includes('..')
+  if(tool==='cmp' || tool==='diff'){
+    if(tool==='cmp' && ['-s','-l'].includes(args[0]))args.shift()
+    if(tool==='diff'){
+      if(['-rq','-qr','-q','-r'].includes(args[0]))args.shift()
+      while(args[0]==='-x' && /^[\w.][\w.-]*$/.test(args[1]??''))args.splice(0,2)
+    }
+    return args.length===2 && args.every(literal)
+  }
+  if(tool==='shasum' && args[0]==='-a' && args[1]==='256')args.splice(0,2)
+  if(!['cat','ls','head','tail','shasum','sha256sum'].includes(tool))return false
+  return args.length>=1 && args.length<=8 && args.every(literal)
 }
 
 export function finalGitRead(run,command){

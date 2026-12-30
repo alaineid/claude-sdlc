@@ -6,13 +6,34 @@ import {join} from 'node:path'
 import {linkSync,lstatSync,readdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs'
 import {hash,load} from './store.mjs'
 
+function ticketEligible(run){
+  return run.tickets?.some(t=>(t.access==='both'||t.access==='close-only') &&
+    (!run.ticketScope || run.ticketScope.includes(t.url)) && !['terminal','blocked','transition'].includes(t.action))
+}
+
+export function monitorAdvice(run){
+  if(!ticketEligible(run))return 'No eligible tickets. Skip monitor commands and polling. No watcher will start.'
+  if(run.monitor==='manual'||run.monitor==='native')return 'Retain '+run.monitor+' monitoring. No additional monitor command.'
+  return 'If monitoring is disabled or unavailable append --monitor=manual to link. For verified native coverage append --monitor=native. Otherwise keep the existing policy. No separate monitor setup or polling.'
+}
+
+// Link can suppress automatic observation. It cannot enable it or rearm a lease.
+export function linkOptions(options){
+  let snapshot,monitor
+  for(const option of options){
+    if(!snapshot && /^--pr-facts=\/[^\x00-\x1f]+$/.test(option))snapshot=option.slice(11)
+    else if(!monitor && /^--monitor=(manual|native)$/.test(option))monitor=option.slice(10)
+    else throw Error('Use one --pr-facts=<absolute path> and at most one --monitor=manual or --monitor=native on link.')
+  }
+  return {snapshot,monitor}
+}
+
 function eligible(run){
   if(run.mergedAt || run.merge)return 'synced'
   const post=['ci-verified','deployment-pending'].includes(run.phase) && run.postChecks?.length && run.ci?.results?.head===run.pr?.head
   if(!run.pr || run.scope==='local' || (!post && run.phase!=='complete') ||
      !['build-feature','fix-bug'].includes(run.kind) ||
-     !run.tickets?.some(t=>(t.access==='both'||t.access==='close-only') &&
-       (!run.ticketScope || run.ticketScope.includes(t.url)) && !['terminal','blocked','transition'].includes(t.action)))return 'inactive'
+     !ticketEligible(run))return 'inactive'
   if(!['github','azure'].includes(run.pr.host))return 'unsupported'
   if(run.monitor==='native')return 'native'
   if((run.monitor??'auto')!=='auto' || post && run.monitor!=='auto')return 'manual'

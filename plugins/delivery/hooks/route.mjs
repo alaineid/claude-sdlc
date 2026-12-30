@@ -11,6 +11,8 @@ import { repairProgress } from '../scripts/repairs.mjs'
 import { gateId,equivalentGate } from '../scripts/checks.mjs'
 import { ready } from '../scripts/lifecycle.mjs'
 import { sourceStatus } from '../scripts/tester-source.mjs'
+import {testerProblem} from '../scripts/final-assignment.mjs'
+import {workerRole} from '../scripts/workers.mjs'
 import { checkCIPrompt } from '../scripts/ci-handoff.mjs'
 
 const guides = {
@@ -75,8 +77,9 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
       if(problem)return deny(problem)
       const stale=reviewProblem(run,entry?.role,input.message??input.content,entry,p)
       if(stale)return deny(stale)
-      if(entry?.role==='tester'){
-        const reason=checkCIPrompt(run,input.message,true)
+      if((entry?.role??workerRole(session_id,to))==='tester'){
+        const text=input.message??input.content
+        const reason=testerProblem(p,run,text,to) || checkCIPrompt(run,text,true)
         if(reason)return deny(reason)
       }
       if(run.delegation && ['developer','architect'].includes(entry?.role) &&
@@ -100,6 +103,8 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
   if (!input.subagent_type.startsWith('delivery:')) return
   const role = input.subagent_type.slice('delivery:'.length)
   if (!Object.hasOwn(guides, role)) return
+  if(cwd && session_id && role!=='reviewer' && !role.endsWith('-reviewer') && role!=='pr-assistant' && reviewing({cwd,session_id}))
+    return deny('Standalone PR review is read-only. Dispatch only independent reviewers.')
 
   const path = fileURLToPath(new URL('../superpowers/' + guides[role] + '.md', import.meta.url))
   const guide = 'Read this guide first using Read: ' + JSON.stringify(path)
@@ -173,7 +178,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
         if(gates.length)return deny(gates.join(', ')+' belong to the independent tester. Assign only permitted focused checks. If the repair line names a reserved command, retarget its check before dispatch.')
       }
       if(role==='tester'){
-        const reason=checkCIPrompt(run,input.prompt)
+        const reason=testerProblem(p,run,input.prompt) || checkCIPrompt(run,input.prompt)
         if(reason)return deny(reason)
         if(run.sourceReview && run.verification){
           const {unregistered,paths}=sourceStatus(project(cwd),run)

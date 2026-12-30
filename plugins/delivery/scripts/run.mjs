@@ -30,7 +30,7 @@ import {request,withdraw} from './deferrals.mjs'
 import {missingInputs,requires} from './gate-inputs.mjs'
 import {workers} from './workers.mjs'
 import {developerExclusions,testerPlan,gateId,registerGate,pendingStates,newCheck,retry,checks,recheck,retainPassed,requireTester,validateFinal,rebind} from './checks.mjs'
-import {monitorStatus} from './monitor.mjs'
+import {monitorStatus,monitorAdvice,linkOptions} from './monitor.mjs'
 import {currentEvidence,followup,pending,planCheck,reconcile,recordResult,sessionOption} from './followup.mjs'
 import {declareTickets,track,ready,link,sync} from './lifecycle.mjs'
 
@@ -101,7 +101,7 @@ function main([op,...args]) {
       goal:text(goal),criteria:criteria.map(value=>text(value)),baseline:revision(p),phase:'started',notes:[],started:new Date().toISOString()}
     classify(run,[run.goal,...run.criteria],delegated==='--design')
     if(follow || delegated || implementing({session_id:session,cwd:process.cwd()}))delegate(run,delegated==='--design')
-    if(run.delegation)run.coordinated=true
+    if(run.delegation){run.coordinated=true;run.exactTester=true}
     declareTickets(run,tickets,untracked)
     const paths=detectProtected(p.root)
     if(paths.length)run.protectedPaths=paths
@@ -195,12 +195,17 @@ function main([op,...args]) {
     return {id,phase:run.phase,receipt,pendingReceipts:pendingReceipts(run)}
   }
   if(op==='link') {
-    const combined=rest.length===3 && rest[2].startsWith('--pr-facts=')
-    requireValue(rest.length===2 || combined,'Expected PR URL, base and head. '+help('link').usage)
+    const {snapshot:combined,monitor}=linkOptions(rest.splice(2))
+    requireValue(rest.length===2,'Expected PR URL, base and head. '+help('link').usage)
+    if(monitor){
+      requireValue(!run.pr && !run.mergedAt && (!run.monitor || run.monitor==='auto' || run.monitor===monitor),
+        'Keep the existing monitoring choice. Use monitor separately to change it.')
+      run.monitor=monitor
+    }
     let facts
     if(combined){
       requireValue(!run.mergedAt && !run.pr && !run.ci?.previousPR,'Use separate pr-sync for an existing PR.')
-      facts=readFacts(rest.pop().slice(11))
+      facts=readFacts(combined)
       requireValue(facts?.isDraft===false && typeof facts.status==='string' && /^(open|opened|active)$/i.test(facts.status),
         'Verify an open, non-draft PR with status and isDraft before linking.')
     }
@@ -219,7 +224,7 @@ function main([op,...args]) {
       azure:pr.host==='azure'?'Capture completion options while enabled. Never reset them with a partial CLI update.':undefined}
     const agents=usage(p,id)
     const agentTiming=agents.map(({role,model,effort,seconds,estimatedUSD})=>({role,model,effort,seconds,estimatedUSD}))
-    return {id,phase:run.phase,...pr,publicationCheck,prSync,agentTiming,commandTiming:timing(run.session),results:results(p,run,checks(p,run,agents)),
+    return {id,phase:run.phase,...pr,publicationCheck,prSync,monitor:run.monitor,agentTiming,commandTiming:timing(run.session),results:results(p,run,checks(p,run,agents)),
       ...(run.ci?.deploymentOnly?{deploymentOnly:true,postMerge:followup(run),next:'verify-required-builds-before-deployment'}:{}),
       ciReconcile:reconcileCommand(run),
       pendingReceipts:pendingReceipts(run),watch:monitorStatus(p,run),progress:progress(run)}
@@ -602,7 +607,7 @@ function main([op,...args]) {
     'Dispatch pr-agent once alongside independent local preparation. Render pr-text --agent on the committed head. Reuse its checkout while unchanged. '+(run.ci?.previousPR?
       'Refresh the existing PR description with pr-sync. Keep the original URL and target. Do not create a second PR. ':
       'Create one ready PR with the returned bodyFile and require pr-sync verified. For a fresh open non-draft snapshot include --pr-facts on link and check prSync.status instead of repeating pr-sync. ')+
-    help('link').usage+'. Use separate git -c core.fsmonitor=false add, commit and push calls with normal hooks in the foreground. After a hook denial inspect state and report the blocker. Never repeat an unchanged denial. Check for an existing PR first. '+(run.ci?.previousPR?'':'On Azure use az repos pr create --draft false with explicit organization, project, repository and branches. ')+'Verify the published head before retrying.':undefined
+    help('link').usage+'. '+monitorAdvice(run)+' Use separate git -c core.fsmonitor=false add, commit and push calls with normal hooks in the foreground. After a hook denial inspect state and report the blocker. Never repeat an unchanged denial. Check for an existing PR first. '+(run.ci?.previousPR?'':'On Azure use az repos pr create --draft false with explicit organization, project, repository and branches. ')+'Verify the published head before retrying.':undefined
   const exclusions=gateOwner?developerExclusions(run,op==='implement'?rest:[arg,...rest]):undefined
   const tester=checks(p,run,agents)
   const summary=['finish','prepublish','ci-result','baseline'].includes(op)?results(p,run,tester):undefined

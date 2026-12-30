@@ -4,6 +4,12 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.17
+
+`/build-feature` and `/fix-bug` check the exact final tester assignment and its follow-ups. Register required checks before final and finish supplemental probes early. Renaming a script as support cannot authorize it. The publication plan explains when to skip monitoring and how to select manual or native monitoring during link. An eligible verified PR can still start its normal watcher with a combined readback.
+
+Coordinated reviewers can read one private, candidate-specific assignment. `/review-pr` uses compact read-only instructions with the exact revisions and independent routes. All three commands report findings and verification once, keeping the evidence and any outstanding checks.
+
 ## Delivery 1.11.16
 
 All three commands prepare independent reviewers together and group findings by cause. Each reviewer keeps its own model, effort, evidence and verdict. `/review-pr` stays read-only and rechecks the PR revisions before reporting.

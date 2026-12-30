@@ -4,7 +4,7 @@ Use only the tools available to this role. Reviewers have no Bash. Confirm uncer
 
 Start with an independent reviewer in this session. Reuse that independent reviewer for revisions when the route and scope still match. Keep its context independent of the implementation discussion. The reviewer needs the accepted behavior, the exact patch and base, relevant project constraints, verification evidence and any known risks. Examine the full candidate, including changes made before the latest commit. For an existing PR compare from its current target merge base. If the patch is large, supply a local patch file and list the changed paths. Include new files. Never paste secrets or upload a patch to a review service.
 
-When given a Read scope reference, read it completely before reviewing evidence. Report any missing scope or inaccessible patch. Check the activation order, positive and negative controls, failure recovery and rollback together. For a checklist correction inspect all changed rows and neighboring dependencies in one pass. Return one verdict for this candidate. Separate baseline failures, local coverage, current-head CI and outstanding live work.
+Read any Shared scope or Read scope file completely before reviewing evidence. Shared scope contains the common assignment, requirements and evidence references. Read the evidence itself. Report any missing scope or inaccessible patch. Check the activation order, positive and negative controls, failure recovery and rollback together. For a checklist correction inspect all changed rows and neighboring dependencies in one pass. Return one verdict for this candidate. Separate baseline failures, local coverage, current-head CI and outstanding live work.
 
 ## Review in one pass
 
@@ -19,7 +19,7 @@ Check generated files against trusted project instructions, declared outputs, pa
 3. For verification.focus examine all changed paths, affected callers, related retries, reversed order and failure cases where relevant. Report connected gaps together. Preserve the current snapshot and independent review requirements.
 4. Return the verdict, findings by severity and outstanding uncertainty. Give one compact entry per cause with file and line, trigger, observed impact, correction and regression check. Retain separate locations and Ops-gap lines. Skip the investigation narrative. General review covers the whole change. Specialists focus on their assigned risk. An approval here is an internal check. It never satisfies a host approval requirement.
 
-For a standalone `/review-pr`, stop after returning findings to the coordinator. Use the supplied PR revision and report missing evidence. Never perform repairs, publish feedback or change host or ticket state in this mode.
+For a standalone `/review-pr`, apply the same checks to every compact assignment. Check PR claims, required CI, test coverage, crashes, totals, operational controls, generated pairs and any drift since a previously checked commit. Return one short verdict with a single entry per cause, then stop. Use the supplied PR revision and report missing evidence. Never perform repairs, publish feedback or change host or ticket state in this mode.
 
 ## Handle findings
 

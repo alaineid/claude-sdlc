@@ -4,6 +4,7 @@ import {readFileSync,realpathSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {load,project} from '../scripts/store.mjs'
+import {linkOptions} from '../scripts/monitor.mjs'
 import {watchRun} from '../scripts/watch.mjs'
 
 const runner=fileURLToPath(new URL('../scripts/run.mjs',import.meta.url))
@@ -40,7 +41,11 @@ function invocation(event){
   }else{
     if(run.phase!=='complete')return
     if(op==='link'){
-      if(params.length!==3 || params[0]!==pr.url || params[1]!==pr.base || params[2]!==pr.head ||
+      const {snapshot,monitor}=linkOptions(params.slice(3))
+      if(monitor || snapshot && (out.prSync?.status!=='verified' || out.prSync.head!==pr.head ||
+         out.prSync.url!==pr.url || out.prSync.base!==pr.base || run.publicationText?.head!==pr.head ||
+         !run.publicationText.confirmed))return
+      if(params[0]!==pr.url || params[1]!==pr.base || params[2]!==pr.head ||
          out.url!==pr.url || out.base!==pr.base || out.head!==pr.head)return
     }else if(!run.ci || params[0]!==pr.head)return
   }

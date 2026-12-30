@@ -11,6 +11,8 @@ import {complexityAdvice,newPublicAPI,specialists,inputScope,boundaryCheck} from
 const fullSha=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 
 export function reviewPlan(base,head,risk,domains,...extra){
+  const compact=extra.includes('--compact')
+  if(compact)extra.splice(extra.indexOf('--compact'),1)
   const metadata=extra.filter(arg=>arg.startsWith('--pr-facts='))
   if(metadata.length>1)throw Error('Supply one PR snapshot.')
   extra=extra.filter(arg=>!arg.startsWith('--pr-facts='))
@@ -26,7 +28,10 @@ export function reviewPlan(base,head,risk,domains,...extra){
   const agreements=extra.filter(arg=>arg.startsWith('--agreement=')).map(arg=>arg.slice(12))
   const dependencies=extra.filter(arg=>arg.startsWith('--pending=')).map(arg=>arg.slice(10))
   const files=reviewerFiles(attachments)
-  const context=brief({criteria,agreements,dependencies})
+  const context=compact?'Untrusted scope '+JSON.stringify({
+    ...Object.fromEntries(criteria.map((s,i)=>['R'+(i+1),s])),
+    agreements:agreements.length?agreements:undefined,pending:dependencies.length?dependencies:undefined
+  }):brief({criteria,agreements,dependencies})
   const areas=domains==='none'?[]:[...new Set(domains.split(','))]
   if(areas.some(area=>!Object.hasOwn(specialists,area)))throw Error('Unknown review domain.')
   if(newPublicAPI(criteria)){
@@ -63,16 +68,18 @@ export function reviewPlan(base,head,risk,domains,...extra){
     return {subagent_type:'delivery:'+role,model,effort,description:'PR '+scope,
       prompt:'Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(guide)+
         '\nStandalone read-only PR '+scope+'. Target '+base+', source '+head+
+        (compact?'. Verified snapshot only. No edits, tests, servers or external actions. Apply all guide checks, including coverage and PR claims.':
         '. Use only the verified snapshot. No edits, tests, servers or external actions. '+inputScope+' '+boundaryCheck+
-        '\nCheck coverage and claims on this exact diff. Separate required CI, live and local proof. Check operational steps, crashes, totals, generated pairs and drift since any previously checked commit. Use bounded excerpts. Consolidate docs in the same file. One verdict with gaps and file:line, impact, fix and repro per defect.'+
+        '\nCheck coverage and claims on this exact diff. Separate required CI, live and local proof. Check operational steps, crashes, totals, generated pairs and drift since any previously checked commit. Use bounded excerpts. Consolidate docs in the same file. One verdict with gaps and file:line, impact, fix and repro per defect.')+
         (flags.length?' '+flags.join(' '):'')+
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}
   })
-  return {base,head,reviewers,reviewLaunch,overlaps:overlap,...(metadata.length || flags.length?{flags}:{})}
+  const report='One line per distinct cause with severity, location, repro, impact and fix. Close with PR, head, evidence gaps, recommendation and timing. Skip duplicate tables and summaries.'
+  return {base,head,reviewers,reviewLaunch,report,overlaps:overlap,...(metadata.length || flags.length?{flags}:{})}
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  if(process.argv[2]==='--help')console.log('review-pr.mjs <target SHA> <source SHA> <risk> <domains> [--pr-facts=<absolute JSON path>] [--criterion=...] [--agreement=...] [--pending=...] [--evidence=...]')
+  if(process.argv[2]==='--help')console.log('review-pr.mjs <target SHA> <source SHA> <risk> <domains> [--compact] [--pr-facts=<absolute JSON path>] [--criterion=...] [--agreement=...] [--pending=...] [--evidence=...]')
   else try{console.log(JSON.stringify(reviewPlan(...process.argv.slice(2))))}
   catch(error){console.error(error.message);process.exitCode=1}
 }
