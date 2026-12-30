@@ -1,0 +1,120 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {join} from 'node:path'
+import {writeFileSync,utimesSync,readdirSync} from 'node:fs'
+import {spawn,spawnSync} from 'node:child_process'
+import {weight} from '../plugins/delivery/scripts/schedule.mjs'
+import {fixture,session,plugin} from './delivery-fixture.mjs'
+
+test('scheduler accounts for runner concurrency and serial checks',()=>{
+  assert.equal(weight('node --test --test-concurrency=3'),3)
+  assert.equal(weight('npx jest --runInBand'),1)
+  assert.equal(weight('vitest run --maxWorkers 6'),6)
+  assert.equal(weight('npm run check'),1)
+})
+
+function competing(t,kind,home,limit=2){
+  const f=fixture(t,kind,{slash:true,tier:'simple'})
+  const cmd='node --test --test-concurrency=2'
+  f.run('implement','two workers',cmd)
+  f.stop('developer',{model:'claude-sonnet',effort:'high'})
+  const {candidate}=f.run('verify','none')
+  f.run('coverage',candidate.token,'R1|test|tests/guard.js checks access')
+  f.run('final',candidate.token,'reviewer',cmd)
+  const opts={cwd:f.cwd,encoding:'utf8',env:{HOME:home,PATH:process.env.PATH,DELIVERY_TEST_SLOTS:String(limit)}}
+  function invoke(hook,event={},async=false){
+    const e={cwd:f.cwd,session_id:session,hook_event_name:hook==='preflight'?'PreToolUse':'PostToolUse',
+      tool_name:'Bash',agent_id:'tester-'+kind,agent_type:'delivery:tester',tool_use_id:f.start.id,tool_input:{command:cmd,run_in_background:true},...event}
+    const args=[plugin+'hooks/'+hook+'.mjs']
+    const parse=out=>JSON.parse(out||'{}').hookSpecificOutput?.permissionDecisionReason
+    if(async)return new Promise((ok,fail)=>{
+      const child=spawn(process.execPath,args,opts)
+      let data=''
+      child.stdout.on('data',s=>data+=s)
+      child.once('close',code=>code?fail(Error(String(code))):ok(parse(data)))
+      child.stdin.end(JSON.stringify(e))
+    })
+    const res=spawnSync(process.execPath,args,{...opts,input:JSON.stringify(e)})
+    assert.equal(res.status,0,res.stderr)
+    return parse(res.stdout)
+  }
+  function wait(){
+    const res=spawnSync(process.execPath,[plugin+'scripts/schedule.mjs',f.start.id,session,'G1'],opts)
+    assert.equal(res.status,0,res.stderr)
+    return res
+  }
+  return {...f,invoke,wait}
+}
+test('two different commands and worktrees atomically share one capacity pool without sharing gate evidence',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const entries=['build-feature','fix-bug'].map(kind=>competing(t,kind,home))
+  const decisions=await Promise.all(entries.map(e=>e.invoke('preflight',{},true)))
+  assert.equal(decisions.filter(Boolean).length,1)
+  const win=entries[decisions.findIndex(d=>!d)],other=entries.find(e=>e!==win)
+  assert.match(decisions.find(Boolean),/capacity|schedule/i)
+  const schedule='node "'+plugin+'scripts/schedule.mjs" '+other.start.id+' '+session+' G1 --wait'
+  const probe=command=>other.invoke('preflight',{tool_input:{command}})
+  assert.equal(probe(schedule),undefined)
+  assert.ok(probe(schedule+' && true'))
+  assert.ok(probe(schedule.replace('G1','G2')))
+  assert.equal(other.run('report').checks.gates[0].attempts,0)
+  const log=join(home,'test-task.output')
+  writeFileSync(log,'working\n')
+  win.invoke('gate-output',{tool_response:{backgroundTaskId:'test-task',backgroundOutputPath:log}})
+  assert.equal(JSON.parse(other.wait().stdout).ready,false)
+  writeFileSync(log,'failed test\n[exited with code 1]\n')
+  assert.equal(JSON.parse(other.wait().stdout).ready,true)
+  assert.equal(other.invoke('preflight'),undefined)
+  assert.equal(win.run('report').checks.gates[0].status,'RESERVED')
+  assert.equal(other.run('report').checks.gates[0].attempts,1)
+  assert.match(other.invoke('preflight'),/reserved/)
+})
+test('missing launches expire, failed tools release slots and unrelated work never inherits a result',t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const a=competing(t,'build-feature',home),b=competing(t,'fix-bug',home)
+  assert.equal(a.invoke('preflight'),undefined)
+  a.invoke('gate-output',{hook_event_name:'PostToolUseFailure',error:'denied'})
+  assert.equal(b.invoke('preflight'),undefined)
+  const dir=join(home,'.claude','delivery-v1','test-slots')
+  for(const name of readdirSync(dir))utimesSync(join(dir,name),new Date(0),new Date(0))
+  assert.equal(JSON.parse(a.wait().stdout).ready,true)
+  assert.equal(a.run('report').checks.gates[0].status,'RESERVED')
+})
+test('standalone review never schedules suites or opens an implementation run',t=>{
+  const f=fixture(t,'fix-bug')
+  const ref=f.git('rev-parse','HEAD').trim()
+  f.write('README','new')
+  f.git('add','README')
+  f.git('commit','-qm','new')
+  const head=f.git('rev-parse','HEAD').trim()
+  const names=()=>readdirSync(join(f.cwd,'.git/delivery-v1')).sort()
+  const before=names()
+  const result=spawnSync(process.execPath,[plugin+'scripts/review-pr.mjs',ref,head,'standard','none','--criterion=Read access'],{cwd:f.cwd,encoding:'utf8',env:{HOME:f.cwd,PATH:process.env.PATH}})
+  assert.equal(result.status,0,result.stderr)
+  assert.match(JSON.parse(result.stdout).reviewers[0].prompt,/coverage/i)
+  assert.deepEqual(names(),before)
+  assert.equal(f.git('status','--porcelain'),'')
+})
+
+test('two smaller suites share capacity, a third waits for the first terminal job',async t=>{
+  const home=fixture(t,'fix-bug').cwd
+  const a=competing(t,'build-feature',home,4), b=competing(t,'fix-bug',home,4), c=competing(t,'build-feature',home,4)
+  assert.equal(a.invoke('preflight'),undefined)
+  assert.equal(b.invoke('preflight'),undefined)
+  const path=join(home,'job.output')
+  writeFileSync(path,'running\n')
+  a.invoke('gate-output',{tool_response:{backgroundTaskId:'job',backgroundOutputPath:path}})
+  assert.equal(JSON.parse(c.wait().stdout).free,0)
+  const output=await new Promise((resolve,reject)=>{
+    const waiter=spawn(process.execPath,[plugin+'scripts/schedule.mjs',c.start.id,session,'G1','--wait'],
+      {cwd:c.cwd,env:{PATH:process.env.PATH,HOME:home,DELIVERY_TEST_SLOTS:'4'}})
+    let text=''
+    waiter.stdout.on('data',data=>text+=data)
+    waiter.once('close',code=>code?reject(Error('waiter exit '+code)):resolve(text))
+    setTimeout(()=>writeFileSync(path,'done\n[exited with code 0]\n'),350)
+  })
+  assert.deepEqual(JSON.parse(output),{capacity:4,free:2,batch:['G1'],waiting:[],ready:true})
+  assert.equal(c.run('report').checks.gates[0].attempts,0)
+  assert.equal(c.invoke('preflight'),undefined)
+  assert.equal(JSON.parse(b.wait().stdout).batch.length,0)
+})

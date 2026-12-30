@@ -1,0 +1,14 @@
+{
+  "name": "claude-sdlc",
+  "owner": {
+    "name": "Alain Eid"
+  },
+  "description": "Feature delivery, bug fixes and pull request reviews for Claude Code.",
+  "plugins": [
+    {
+      "name": "delivery",
+      "source": "./plugins/delivery",
+      "description": "Use /build-feature, /fix-bug and /review-pr with same-session agents and risk-based checks."
+    }
+  ]
+}

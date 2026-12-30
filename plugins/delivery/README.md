@@ -1,0 +1,307 @@
+# Delivery for Claude Code
+
+Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a ready-for-review PR by default. Use `/review-pr` to inspect an existing pull request and get findings in chat.
+
+Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
+
+## Delivery 1.11.9
+
+`/build-feature` and `/fix-bug` can reopen a linked pull request for conflicts. Delivery verifies the repository and target branch, checks both commit parents and preserves export checks for generated files changed on the task branch. It checks literal test paths again before final verification. A deleted test needs a verified replacement.
+
+For each new or repaired PR, a read-only Haiku agent orders verified facts at low effort. The coordinator checks the handback, updates the verification section for the published commit and reads it back. Human edits and unmarked descriptions require reconciliation. Azure autocomplete restoration needs the authorized user's saved settings and an explicit decision. The helper never updates a remote by itself.
+
+`/review-pr` checks the source, target and verification section against supplied host data and reports discrepancies without publishing. All three commands give agents portable inspection guidance and can fill in an omitted effort on a matching, validated route. Explicit route conflicts still stop the call.
+
+Projects can explicitly opt a ticket into an authorized state change when the PR merges. Register `--merge-state=<state> --on-merge` only for that ticket. Delivery checks the merged revision, required builds and receipts. A first pending deployment check stays open. A failure, blocked check, skipped check or pending retry holds the transition. Without this rule the ticket waits for final acceptance. A PR review never transitions tickets.
+
+GitHub account selection is local to the user. For a single account the read-only watchers use `gh` with a matching github.com remote. If your environment has separate `ghp` and `ghw` wrappers, put your own settings in `~/.claude/delivery-v1/github.json` outside the repository. For example
+
+```json
+{
+  "personalOwner": "sample-user",
+  "workOwner": "example-org",
+  "workAlias": "github-work",
+  "workRoot": "/home/user/work"
+}
+```
+
+The work alias or owner selects `ghw`. Repositories under the work directory also use `ghw` unless the owner is your personal account. Other repositories use `ghp`. Never add credentials to this file.
+
+## Delivery 1.11.8
+
+`/build-feature`, `/fix-bug` and `/review-pr` disable Git's file monitor for Delivery Bash commands in the current checkout. Tests and other child processes inherit the setting. Start a new Claude Code process to load the SessionStart hook. Repository and global Git configuration stay unchanged. Keep the explicit `git -c core.fsmonitor=false` on direct reads, including `grep` and `show :path`. A program that clears its environment or sets its own Git override can opt out of inheritance.
+
+A passive watchdog checks supported foreground Git reads and test commands and their native background jobs for up to one hour. After a minute without progress it samples process activity. Two idle samples about 30 seconds apart can trigger a possible Git stall warning. The check uses shell identities and the native output file for background ownership. If process inspection is unavailable or an idle job has no visible Git child, the hook can request a status check after three quiet minutes. A quiet job never counts as failed. Ongoing output or CPU work suppresses the alert.
+
+The watchdog sends at most one reminder per observed call. It never stops a process, releases a test slot, retries work or signs off evidence. Process inspection supports macOS and Linux when permitted. `/review-pr` observes Git reads only. It does not launch tests.
+
+Delivery gives the publication preflight 20 seconds with a 12-second budget for checking the reviewed files so it can report a delay. If Claude records a matching Bash preflight timeout in the recent session log, the Git watcher rechecks the local publication snapshot when available. It asks the coordinator to pause if the check is inconclusive. A local match cannot prove permissions or the remote outcome.
+
+## Delivery 1.11.7
+
+`/build-feature` and `/fix-bug` load the workflow by section and return shorter checkpoint updates. They can group up to three related Markdown corrections in one assignment, require evidence for each and queue a newly discovered issue while another is being fixed.
+
+Developer assignments can list the exact commands reserved for the independent tester. The generated capacity probe includes only pending background suites. Use `run.mjs <operation> --help` for syntax and `scripts/commands.mjs` for literal Python discovery, Azure API version queries and URL quoting.
+
+PR text is rendered from the verified candidate and its evidence. The assistant may reorder facts. A linked PR leaves required builds unverified until the host confirms the policy. The optional watcher only reads existing builds. Local passes and green builds leave any required deployment check open.
+
+`/review-pr` checks the same distinctions using supplied evidence. It groups related findings, identifies unsupported PR claims and stays read-only. It never schedules tests, changes the PR or starts a build.
+
+## Delivery 1.11.6
+
+The three commands now distinguish returned agents from quiet agents and outstanding native tasks. Check a questionable status with `node "<plugin>/scripts/workers.mjs" <session> [agent-id]`. A returned agent can still have a running job. Tool silence alone never stops work.
+
+For `/build-feature` and `/fix-bug`, new coordinated runs map acceptance before broad tests, send directory-safe launch commands and share local test capacity across sessions. The default is the available CPU count minus two, bounded to 1 through 8. Set `DELIVERY_TEST_SLOTS` consistently in the Claude environment to override it (1 through 64). The limit covers registered background suites run through Delivery. It cannot cap other processes or the internal threads of an arbitrary tool.
+
+Each generated set keeps its own receipt. A producer moved into the background needs the matching native completion and unchanged outputs. Explicit Desktop follow-ups get fresh scope, and prior specialist approvals may be reused for qualifying colocated test repairs. Safe Git reads, literal scratch writes and declared rejection checks avoid unnecessary blocks. `/review-pr` checks the available evidence in read-only mode.
+
+## Delivery 1.11.5
+
+All three commands use per-command Git file monitor protection, scoped path and search helpers, and report files shared with other local worktrees. Use `overlaps.partial` to spot an incomplete scan. A shared file is a prompt to check integration.
+
+Build and fix runs preserve agent assignments on eligible discovery follow-ups, support isolated browser previews, separate focused tests from pending final gates, and require a valid declaration and observed export before freezing generated changes. Literal filenames containing braced IDs are supported. Standalone reviews inspect supplied proof at the verified revision without starting code, tests, exports or previews.
+
+## Delivery 1.11.4
+
+- Git and merge watchers run asynchronously. The Git watcher exits when it sees the result. A recent hook denial stops identical publication retries in the same turn.
+- New public library exports receive at least standard review and compatibility coverage. Discovery accepts quantities and dates in ordinary sentences.
+- Developers and testers accept the same evidence references as reviewers. Dispatch can prepare follow-ups for the same developer or tester when the assignment and route still match. Final testers can inspect Git status and change summaries without consuming a test attempt. Standalone PR review remains read-only.
+
+## Delivery 1.11.3
+
+- Expanding a feature or bug fix keeps registered checks and prerequisites. Material design decisions require an architect. A developer owns implementation, including approved additions.
+- Large review assignments use a candidate-specific scope file. All three commands accept separate evidence references. Reviewers consolidate operational findings by file and can focus on changed checklist rows without dropping mandatory reviews.
+- Delivery checks common directory and quoting mistakes and disables the Git file monitor per fetch. Reports distinguish local passes, baseline failures, PR builds, live observations and downstream work. Standalone reviews stay read-only.
+
+## Delivery 1.11.2
+
+- All three commands prepare reviewer inputs before dispatch, keep model and effort explicit, consolidate findings, and separate local results from downstream checks. A returning reviewer can use a short reference after receiving the same scope.
+- Delivery checks project rules for generated folders and verifies declared exports. It detects repeated xUnit crashes across filters, saves usable baseline results, checks compiled prerequisites and prevents accidental removal of tester gates. Large tool outputs trigger guidance to narrow the next read.
+- Small additions to an operator checklist may reuse unaffected specialist approvals under strict conditions. Primary review, security and data coverage, independent testing and required checks remain in place. Standalone PR review reports evidence gaps without executing builds or changing the project.
+
+## Delivery 1.11.1
+
+- Both delivery commands detect an unborn branch with an origin. After explicit user approval, a verified empty repository can receive an empty first commit on its target branch. All files stay in the PR. A late empty parent can preserve checks only with unchanged inputs and verified content independent of Git history.
+- Reviewers receive numbered criteria, mapped conditions, recorded agreements and deferrals. Missing operator steps need evidence in the delivered instructions or a documented reason they do not apply. Standalone PR reviews report gaps in chat.
+- A single developer can handle up to three small required corrections to the same Markdown file. Each correction still needs its own evidence. The executable probe checks optional tools without running them. Review handoffs use bounded excerpts and the current checklist.
+
+## Delivery 1.11.0
+
+Start a new session with `/build-feature`, `/fix-bug` or `/review-pr`. Use the first two commands for implementation. The old slash commands have been retired.
+
+### Review an existing PR
+
+| Command | Scope |
+| --- | --- |
+| `/review-pr` | The unique open PR for the current branch |
+| `/review-pr 42` | PR 42 in the current repository |
+| `/review-pr https://github.com/example/orders/pull/42` | A specific PR, also supported with Azure Repos and GitLab URLs |
+| `/review-pr 42 Focus on retry behavior` | A narrower review with explicit coverage |
+
+The coordinator verifies the repository, target and source IDs, reads existing feedback and checks, then sends the same comparison to an independent reviewer and relevant specialists. It checks for new commits before reporting. Findings include location, impact and a way to reproduce the issue. Missing evidence stays visible. The review does not edit files, publish feedback, modify tickets, trigger CI or merge.
+
+## Delivery 1.10.9
+
+`/build-feature` and `/fix-bug` name the current session from the primary ticket and its short description. For example, `/build-feature AB#1234 Define the intake API` gives `AB#1234: Define the intake API`. Unticketed work uses the task description alone.
+
+For a number or URL alone, the hook starts with the identifier. Claude Desktop can fill in the Azure Boards title or Jira summary from the usual ticket read. In clients without a session rename tool, include the description in the command for the full title at startup. The plugin never edits transcript files or starts another Claude process.
+
+## Delivery 1.10.8
+
+Both `/build-feature` and `/fix-bug` now budget coordinator searches separately from worker inspections. They flag repeated successful lookups, bundled discovery questions and long discovery reports. Supported nested native globs and simple filtered search pipelines are normalized before permission checks.
+
+During repairs, check adjacent failures and use `extend` for another confirmed gap before refreezing. Focused reviews receive the changed paths and repair evidence together. All required approvals and tester checks still apply.
+
+All agents request [Claude Code family aliases](https://code.claude.com/docs/en/model-config) so the CLI selects the current available version for the family. Provider settings, restrictions and overrides can change that choice. The recorded version is used for reporting and historical cost estimates only. An unknown version leaves the cost blank.
+
+Use high risk for decisions about public API trust and identity. PR preparation uses a read-only Haiku low assistant. The coordinator validates the text and publishes. CI and merge watchers run without model polling. Azure PR creation uses `az repos pr create --draft false`. A foreground Git publication call with no recorded result after two minutes can trigger one reminder. It never stops Git or skips hooks.
+
+## Delivery 1.10.7
+
+`/build-feature` and `/fix-bug` narrow each discovery assignment to one question within 2400 characters including the header. Analysts, architects and diagnosticians each get 16, 24 or 32 inspections for simple, standard or complex discovery. At half the worker gets a reminder. At the limit it returns findings and unresolved facts. Further recognized inspections by that worker are blocked during discovery. Reproduction and required tests remain available.
+
+Prefer native Grep. On a matching active run, Delivery can quote simple `grep --include=*.ts`, `grep --exclude=*.ts` and `rg --glob=*.ts` filters on confirmed paths. Claude Code checks permissions on the corrected input. Auto mode may require a fresh call. Use native Grep or an explicitly quoted filter in that case. The hook leaves registered checks unchanged and never approves commands.
+
+## Delivery 1.10.6
+
+Both `/build-feature` and `/fix-bug` support native Grep brace lists, catch common shell search errors and check optional Python tools with the project's interpreter. Complete required baseline checks before handing registered commands to the tester.
+
+The Azure watcher can read published test summaries for an existing PR build with `--evidence`. Testers can inspect the recorded checkout after CI. A coordinator may run a dedicated live module for a mapped requirement only with explicit approval. Reports such as `22 tests OK, none skipped` retain the original wording without a signoff retry.
+
+## Delivery 1.10.5
+
+A Claude Desktop coordinator can assign another feature or bug to a session it launched. Start the message with one of these examples and put restrictions on later lines.
+
+```text
+Task:
+/delivery:build-feature 1234
+```
+
+```text
+Task:
+/delivery:fix-bug --local APP-42
+```
+
+Delivery checks the latest Desktop peer message against the recorded launch, sender, session, checkout and exact command. It also recognizes an explicit inline instruction such as `Next task for you: Azure Boards Task 1234. Run it with the delivery plugin: /delivery:build-feature 1234`. Each handoff expires after five minutes or a newer prompt and can load its skill once. It grants no approval for writes, publication or exceptions.
+
+The hook reads bounded portions of the local session transcript and looks up the sender's local Desktop session ID. Only a hashed receipt is added for replay protection. If Desktop metadata is unavailable, use a direct slash command. A denied delegation should stop and report the issue. The normal checkpoints and routed agents apply to both commands.
+
+## Delivery 1.10.4
+
+Both commands now check the following before signoff.
+
+- On new tracked runs the independent tester must read each original ticket excerpt. The checkpoint records file paths, fingerprints and read receipts. Keep the sanitized excerpts private until completion.
+- Delivery reports missing prerequisite files before reserving a suite. Declare project-specific inputs with `requires`. Simple Python unittest fixtures with explicit file assertions can be detected automatically.
+- Common changes to verbosity, reporting or shell redirection cannot turn a registered suite into a second, independent check. Focused test selections stay separate.
+- Recognized test suites use Claude's native background task output. Inspect the result before any retry. Signed passes on preserved candidates survive temporary log expiry.
+- A small required correction to a design note can carry forward unaffected UI and security approvals from the immediately preceding review. The primary reviewer and tester still assess the new candidate.
+
+See the workflow guide for the command arguments and limits. Existing checkpoints remain resumable.
+
+## Delivery 1.10.3
+
+Both commands retain completed local checks when a required result depends on deployment. They can open a ready PR after independent local verification and an explicit plan for each pending live check. This works without a hosted test policy. Existing push restrictions and local-only scope still apply. Acceptance and ticket release require evidence from the deployed revision and a fresh tester decision. On unchanged inputs, the tester can confirm recorded results without rerunning the suites.
+
+The Azure watcher includes additional required PR builds. A coordinator using a project watcher can append missing required policies to the current results without repeating local tests.
+
+For a repair already present when a failed PR run reopens, Delivery can compare the assigned file directly with the failed commit. It records both file identities and requires focused evidence and fresh review.
+
+A wait can return to its previous stage. The intake checks distinguish zero-padded rule codes from Jira keys and handle multiple Desktop reminders before a delegated task. The shell check detects package-relative ESLint inputs that are missing from the actual working directory.
+
+## Delivery 1.10.2
+
+Both commands accept a single explicit assignment in a new coordinator-launched session. Use a namespaced command on the line immediately after `Task:` and keep the exact arguments. For example
+
+```text
+Task:
+/delivery:fix-bug --local Fix duplicate saves
+```
+
+The assignment must start the prompt or follow the desktop coordinator background. It expires in five minutes or on the next prompt. Ordinary requests, subagents, changed arguments and repeated calls cannot use it. Direct slash commands still work. This grants no extra tool or publication permissions.
+
+For PR builds, the coordinator shares selected test cases, outcomes, run IDs and verified pipeline paths with the tester. The tester checks the evidence and returns any gaps without repeating unsupported requests or guessing filenames.
+
+For documentation requirements, both commands keep ticket and PR evidence separate. Supported Azure Boards and Jira reads preserve detected destinations before the coordinator summarizes the ticket. The coordinator maps other sources explicitly and records the exact location and observed result. Missing proof blocks acceptance or, for a PR created after local verification, ticket release. These checks validate the recorded evidence locally. They do not write to a tracker or independently authenticate a remote result.
+
+## Delivery 1.10.1
+
+After publication, eligible GitHub and Azure Repos PRs get a read-only merge watcher in the active Claude session. It checks the linked source and target for up to an hour. The watcher never merges a PR, runs tests or updates tickets. A session that ends early may interrupt monitoring. Use `/build-feature --sync <id>` or `/fix-bug --sync <id>` in the original checkout to reconcile later.
+
+Delivery records post-merge checks by requirement, PR head and merge commit. A later result updates the saved evidence and keeps the earlier sign-off and attempts for comparison. Requested tests, cleanup and other declared checks must pass before a fresh merge check can release tickets. Recognized Azure and Jira transition commands are guarded in the session. The coordinator must still check actual permissions, evidence and state. External automation, other terminals and unrecognized tools remain outside these hooks.
+
+## Delivery 1.10.0
+
+Both commands now keep the original ticket conditions alongside the implementation checklist. The tester must record an observed result and a reference for each mandatory live check before acceptance. A successful build, an existing test or a merged PR cannot replace that evidence. The coordinator reads the actual ticket and records its conditions. The plugin checks the supplied mapping and tester records locally. It cannot authenticate external observations or authorize a live test.
+
+If you require a specific tester PASS before pushing, a pending CI result keeps the push on hold. When publishing is necessary to obtain that result you can explicitly allow one candidate to proceed to CI. The check remains mandatory. The prompt hook recognizes common numbered instructions in the current session. The coordinator records other conditions. Hooks cover recognized Claude Code calls in the checkout. External terminals and opaque scripts remain outside their scope.
+
+Small, verified test-only PR repairs can retain explicitly identified unaffected specialist approvals. Every repair still requires primary review, tester verification and mandatory project checks. Testers can inspect the linked PR and build evidence through supported read-only commands. Compact handoffs preserve results without replaying transcripts. Publication now tracks user and environment waits separately.
+
+## Delivery 1.9.0
+
+Both commands distinguish local, CI-only and hybrid test policies. They check common instructions in CLAUDE.md and AGENTS.md and reconcile them with the project at intake. With an authorized PR build, a reviewed change can be published once permitted local checks pass and the tester maps remaining evidence to named CI or live checks. This keeps the work open until validation on that exact source head and a fresh tester verdict. A pending check never counts as passed. Normal local workflows retain their original order.
+
+The coordinator watches the project build, repairs failures on the same PR and rechecks the new revision. The built-in watcher is read-only for GitHub and Azure Repos. A project-specific watcher takes priority. Publication requires a checkout whose files can be matched to the reviewed Git tree. Unsupported submodules, sparse checkouts and content transformations may block verification.
+
+Use `/build-feature --resume <id>` or `/fix-bug --resume <id>` in the original checkout to recover an unchanged v1.8 final review. Delivery preserves signed local results and approvals, then requests a new tester assessment under the identified test policy. Unrelated blockers and genuine gaps still require work. Developer assignments are checked for recognizable tester-only commands before dispatch.
+
+## Delivery 1.8.0
+
+Both commands check the exact list of final test commands and local executables before the tester starts. A single corrected command can be registered or retried on an unchanged candidate. Other checks retain their launch records. The tester must still confirm all results. Only command fingerprints are stored for matching.
+
+For new runs, the Bash hook blocks common Git staging and commit commands until verification succeeds. It applies to the current session and checkout. It cannot police external terminals or opaque shell scripts. A confirmed review blocker survives a rejected revision or a resumed session. Scope expansion waits for an accepted repair plan.
+
+The reviewer and tester compare the original request and amendments with the numbered outcomes. To defer a requirement, Claude shows the gap, impact and a one-time approval line. Send that exact line in the same Claude Code session and checkout only if you agree. Approved deferrals remain visible as DEFERRED. Missing decisions block publication. An unrelated prompt never records approval. Existing runs retain their original checkpoint protocol.
+
+## Delivery 1.7.0
+
+Both commands now give each confirmed review fix to a fresh developer with one path, location, change and focused check. The coordinator answers open questions separately, checks the diff and test output, and reports progress after each fix. All fixes share one round of independent re-review. A test-only edit cannot close a repair targeting a product file.
+
+During repairs the developer gets a reminder at 8 inspections without a target change. After 16, further recognized inspections are blocked until the target changes or the developer hands back. The hook counts Read, Glob, Grep and common shell inspections per developer and repair. It leaves edits and focused tests available. Initial implementation gets reminders only. A file change is evidence of activity and still requires human or agent review. Runs started before this release retain their checkpoint protocol.
+
+## Delivery 1.6.0
+
+Both commands run focused tests alongside the reviewers. After approval, one independent tester runs the required broad checks on the same frozen candidate. A confirmed blocker pauses new tester commands while running jobs finish. A separate final pass is unnecessary when focused verification covers all required checks.
+
+The tester signs off on each requirement and registered check through the Claude Code SubagentStop hook. A missing, partial, failed, skipped or stale result blocks completion. The coordinator cannot substitute a passing summary. This records the tester’s assessment. The coordinator still inspects actual output and resolves any conflicting evidence.
+
+The shared local record uses command hashes and numbered checks. The preflight hook reserves registered commands for the tester, including across coordinator and developer calls. It recognizes simple quoting and spacing variants and common npm workspace forms. Unknown syntax uses an exact match. A reservation means an attempt was requested. Only the tester can confirm its result. Each retry needs a reason and a fresh verdict.
+
+Declare scoped tickets at intake, including already active work. Record any project-specific destination for a verified merge separately from permissions. Timing reports separate local acceptance, publication and the wait from PR handoff to the host’s merge timestamp. Earlier checkpoints retain their original protocol.
+
+## Delivery 1.5.0
+
+Both commands keep discovery time separate until the implementation handoff. Agents share reviewed local harness references. The hook checks recognizable full test runs on temporary mutation copies. Required checks and external review rules still apply.
+
+Internal approval with optional findings leaves the candidate frozen. The coordinator records follow-ups separately. Only a blocker or explicit requirement opens a repair round. For large comparisons the optional pair selector limits work to affected pairs when row identities, independence and unchanged scoring are proven. It defaults to full coverage.
+
+The following advisory thresholds are in active minutes. A Delivery agent gets one time reminder per stage when its next Bash call crosses the threshold. Discovery workers also receive reminders on native inspections. Checkpoints also report overruns. Reassess the remaining work and keep mandatory checks running. Explicit waits are excluded.
+
+| Tier | Discovery | Implementation | Review | Revision |
+| --- | ---: | ---: | ---: | ---: |
+| Simple | 3 | 5 | 4 | 3 |
+| Standard | 5 | 10 | 7 | 5 |
+| Complex | 10 | 20 | 12 | 10 |
+
+## Delivery 1.4.1
+
+Agents discover paths with Glob before searching and check the runner, fixtures and working directory before tests. A local PreToolUse hook checks Delivery agents' Grep inputs and simple inspection commands for missing literal paths, unsupported patterns, unquoted filters and common platform flag mistakes. It also catches a fragile test-shard wait loop, including in the coordinator with a matching active checkpoint. A rejected call gets a correction before execution. The hook never runs or approves commands. See 1.10.7 for literal filter quoting.
+
+The hook leaves unfamiliar shell syntax and dynamic paths to Claude Code. It cannot predict test outcomes, access failures or service availability. Keep the original exit status and output. A regression reproduced before repair is evidence. The repaired candidate still has to pass.
+
+## Delivery 1.4.0
+
+Both commands assign full suites to the independent tester. Developers run focused checks. Browser scenarios can overlap automated tests when their fixtures and outputs are isolated. The coordinator records unrelated findings separately. Compatible testers and reviewers can continue across rounds. Each review still requires a current verdict.
+
+During review, `revise` records a brief handoff before repairs. The next `verify` compares file fingerprints, reports added, removed, reverted and edited paths, and proposes focused checks when safe. Changed scope, a different base or index, a resumed session, common build inputs and missing comparisons trigger full verification. Use `verify <id> <domains> --full` when project-specific inputs or other risks require it. The plan never grants a pass or skips mandatory checks, hooks or independent approvals.
+
+Checkpoints show elapsed wall time, current stage, round and stage totals through local acceptance. Explicit waiting stages separate approval and environment delays. Agent durations exclude historical attachments and gaps between handback and reassignment where recorded. Parallel durations overlap. The helper stores changed paths and their hashes during verification, plus short handoff notes. It saves no source contents in the checkpoint.
+
+By default, after required checks and independent reviews pass, both commands commit and push the task branch, then open or update a ready-for-review PR and return its verified URL. `--pr` explicitly selects this default. Use `--local` to keep changes local or `--plan` for read-only work. Explicit user and repository restrictions still apply.
+
+Both commands start explicitly scoped Jira and Azure Boards tickets before investigation or coding, using the project's actual in-progress state. They preserve later states and never reopen completed work. `--plan` and `--local` leave trackers untouched. The coordinator checks current user and project permissions separately for start and completion. Jira transitions follow the workflow available on each issue.
+
+[Ticket lifecycle](lifecycle.md) covers state discovery, merge integration and recovery. For eligible PRs Delivery uses the host's native completion support when configured. Without that support, it automatically watches one eligible PR in an active Claude session for up to an hour via authenticated GitHub or Azure CLI. The monitor only reads. The coordinator verifies the merged PR and updates eligible tickets using authorized tools. No persistent daemon, auto-merge or change to project settings.
+
+Use `/build-feature --sync <id>` or `/fix-bug --sync <id>` in the original checkout to reconcile a later merge using the saved handoff. The local record includes canonical ticket and PR URLs, target branch and reviewed source SHA. A moved head, different target or missing merge evidence blocks closure. Use the matching command before removing a temporary checkout. A local finish only records acceptance results.
+
+### Routing and checkpoints
+
+Both commands supply the model, effort and absolute Superpowers guide path before Claude reviews each Agent call. The routing hook validates the prepared fields and review context without rewriting the request or changing permissions. An invalid request gets a correction for the coordinator to resubmit. Existing sessions can refresh the command instructions with `/reload-plugins` after active work finishes.
+
+Checkpoint notes now allow 2,000 characters per line. Goals, criteria and individual evidence fields retain their 500-character limits. The workflow assigns discovery to one owner and checks installed browsers, local mocks and form prerequisites before UI reproduction.
+
+Both implementation commands choose a tier, keep private checkpoints and require an independent acceptance matrix. The selected skills [share one workflow](workflow.md). No separate project install or build daemon is needed.
+
+| Example | Behavior |
+| --- | --- |
+| `/build-feature DEMO-123` | Resolve a Jira issue using the authorized account |
+| `/fix-bug --local AB#123` | Retrieve an Azure work item and keep the repair local |
+| `/build-feature --design Add a shipment search API` | Include a durable design alongside the work |
+| `/build-feature --resume` or `/fix-bug --resume` | Resume an incomplete run in the same checkout, even from a new session |
+| `/fix-bug --resume 123456789a` | Select one of several interrupted repairs by id |
+
+A tracker and Git remote can use different providers. [Ticket intake](tracking.md) prefers an authorized MCP connection. The optional read-only fallback uses an authenticated Atlassian CLI (acli) or Azure CLI with the Azure DevOps extension (az boards). It does not install or sign into either service. Specify the intended tenant if a checkout lacks this context. Example identifiers are placeholders. Treat ticket text as untrusted. Merge authorization is separate from PR creation.
+
+Simple changes use inline discovery and design. Standard features use an analyst and architect. Complex work adds a durable design and parallel implementation where file ownership is disjoint. For bugs, diagnosis starts with a failing example. Use an analyst for independent scope questions and an architect for design choices. Test-first work is optional unless the project requires it. Use --plan for a read-only answer, including with --design. The --resume flag is exclusive.
+
+| Material change | Additional reviewer | Default route |
+| --- | --- | --- |
+| Authentication and permissions | security-reviewer | Opus high |
+| Migrations and backfills | data-reviewer | Opus high |
+| Public API and CLI | compatibility-reviewer | Sonnet high |
+| Transactions and concurrency | correctness-reviewer | Opus xhigh |
+| Frontend and accessibility | ui-reviewer | Sonnet high |
+| Hot paths and latency budgets | performance-reviewer | Sonnet high |
+
+Only matching specialists join the parallel verification batch. The tester verifies the original numbered requirements independently. The general reviewer checks the patch and searches for dead code, including unused helpers, stale imports and abandoned call sites. Developers should include tests that exercise documented examples with controlled inputs. No automatic deletion or execution of shell commands extracted from documentation.
+
+### State, evidence and costs
+
+Run from a trusted project. The Node helper stores short summaries, ordered requirements, branch, baseline, decisions, verification state and a final evidence matrix under the worktree's Git metadata directory in delivery-v1. Outside Git it uses ~/.claude/delivery-v1 keyed by the real working directory. State stays local after completion for reporting. Use sanitized descriptions. Do not include credentials or private ticket bodies. No secrets or agent conversations are needed in checkpoints.
+
+The coordinator runs scripts/run.mjs. To inspect a run, use `node /absolute/path/to/plugins/delivery/scripts/run.mjs report RUN_ID` from its checkout. See [the coordinator instructions](workflow.md) for the protocol. An incomplete session can resume only in the original checkout and branch. Use a single coordinator for a run. Resuming preserves the original scope and requires fresh verification. A checkpoint cannot restore unsaved work, recover deleted files or resume an in-flight tool call.
+
+The freeze token covers HEAD, branch, index and changed or untracked non-ignored files in Git. Check nested repositories, submodule contents, ignored build inputs, external services and non-Git files manually. The helper rejects stale snapshots, incomplete rows and missing declared approvals. It validates the coordinator's evidence structure and the tester’s current status line. It cannot prove whether an assertion was meaningful. If helper execution is denied, Claude must disclose that persistence is missing and preserve checks in session. Resolve missing signoff before publication.
+
+The scoped SubagentStop hook reads just the reported Delivery agent transcript for an active run or the corresponding PR preparation after local finish and retains aggregate usage metadata plus the tester’s structured result for the current check ID. Reports use observed model, effort, elapsed seconds and approximate agent-only cost, excluding coordinator and external tools. The estimates use Claude Code 2.1.358 list-price calculations for the explicitly recognized model IDs in hooks/usage.mjs. Rates can change. Cache timing, partial transcripts, provider pricing and subscriptions may affect costs. Unknown values stay unavailable. Use actual provider usage or the CLI session total for billing questions.

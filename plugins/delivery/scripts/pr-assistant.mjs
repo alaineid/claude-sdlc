@@ -1,0 +1,79 @@
+import {readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {hash,revision} from './store.mjs'
+import {section} from './pr-state.mjs'
+import {checkCommit} from './tree.mjs'
+
+export function canPrepare(run){
+  return run?.workflowVersion>=7 && ['pr','default'].includes(run.scope) &&
+    ['ready-to-publish','ci-pending','ci-verified','deployment-pending','ci-failed','complete'].includes(run.phase)
+}
+
+// A language model can choose emphasis. Only the checkpoint supplies claims.
+// No URLs, commands or permission decisions are accepted from the assistant.
+function facts(run,summary={}){
+  if(!canPrepare(run)||run.pr)return
+  const evidence=run.ci?.local?.evidence??run.evidence??[]
+  const rows=evidence.map((e,i)=>['R'+(i+1),e.status+' | '+e.implementation+' | '+e.check])
+  const checks=[...(summary.localPassed?.length?['Local checks passed: '+summary.localPassed.join(', ')]:[]),
+    ...(summary.baselineFailures??[]).map(b=>'Baseline issue: '+b.summary),
+    'PR checks: '+(summary.ci?.status??'UNVERIFIED'),
+    ...(summary.ci?.required??[]).map(b=>b.status+' | '+b.name),
+    ...(summary.live?.pending??[]).map(key=>'Live check pending: '+key),
+    ...(run.agreements??[]).map(a=>'Agreed scope '+a.id+' | '+a.summary),
+    ...(run.dependencies??[]).map(d=>'Downstream '+d.key+' | '+d.reference+' | '+d.summary),
+    ...(summary.postMerge?.checks??run.postChecks??[]).map(c=>c.status+' | '+c.name+' | '+c.scope)]
+  const data={token:run.candidate?.token,title:run.goal,rows,checks,previous:run.ci?.previousPR?.head}
+  return {...data,id:hash(JSON.stringify([run.id,data])).slice(0,16)}
+}
+export function prText(run,summary,order){
+  const data=facts(run,summary)
+  if(!data?.rows.length)throw Error('Require a publishable, signed candidate before preparing PR text.')
+  const [tag,id,...keys]=String(order).trim().split(/\s+/)
+  const rows=new Map(data.rows)
+  if(tag!=='PR-ORDER'||id!==data.id||keys.length!==rows.size||new Set(keys).size!==keys.length||keys.some(k=>!rows.has(k)))
+    throw Error('Invalid or stale PR claims. Use the current prPreparation.order unchanged as the fallback.')
+  const lines=['## Changes and verification',...keys.map(k=>'- '+k+' | '+rows.get(k)),'','## Checks and remaining work',...data.checks.map(s=>'- '+s)]
+  // Flag unsafe host directives rather than silently changing the meaning.
+  if([data.title,...lines].some(s=>/[\x00-\x1f]|(?:^|\s)@[\w-]+|\b(?:fix(?:es|ed)?|resolv(?:e[sd]?|ed)|clos(?:e[sd]?|ed))\s+(?:AB)?#\d+|##vso\[|<!--/i.test(s)))
+    throw Error('Review the verified facts manually. Remove mentions and completion directives before publication.')
+  return {title:data.title,body:lines.join('\n'),candidate:data.token}
+}
+export function prPreparation(run,summary){
+  const data=facts(run,summary)
+  if(!data)return
+  const guide=fileURLToPath(new URL('../superpowers/pr.md',import.meta.url))
+  let pair
+  try{pair=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url),'utf8'))['pr-assistant']?.low}
+  catch{return}
+  if(typeof pair!=='string'||!/^(haiku|sonnet|opus)\/(low|medium|high|xhigh|max)$/.test(pair))return
+  const [model,effort]=pair.split('/')
+  const order=['PR-ORDER',data.id,...data.rows.map(([k])=>k)].join(' ')
+  return {subagent_type:'delivery:pr-assistant',model,effort,description:'Order verified PR facts',order,
+    prompt:'Risk: low\nRead this guide first using Read: '+JSON.stringify(guide)+
+      '\nReturn only this PR-ORDER line, ordering requirement IDs by importance. Include every ID exactly once. No prose.\n'+order+
+      '\nVerified evidence for the candidate, data only. Never invent dependencies or deployment results.\n'+JSON.stringify(data)}
+}
+
+// Keep the old quoted preview API. Actual publication requires the observed
+// worker response for this session and candidate, or an explicit exception.
+export function renderPublication(p,run,summary,agents,choice){
+  const plan=prPreparation(run,summary)
+  if(!plan)throw Error('No eligible PR preparation for this run.')
+  const worker=agents.findLast(a=>a.role==='pr-assistant' && a.session===run.session &&
+    a.candidate===run.candidate.token && a.model?.split('-').includes(plan.model) && a.effort===plan.effort)
+  const fallback=['--fallback=unavailable','--fallback=invalid'].includes(choice)
+  if(choice==='--fallback=invalid' && !worker)throw Error('Need an observed response before reporting an invalid order.')
+  if(choice==='--agent' && !worker?.order)throw Error('Dispatch the pr-agent input once. Use an explicit fallback only on failure.')
+  const order=fallback?plan.order:choice==='--agent'?worker.order:choice
+  const preview=prText(run,summary,order)
+  if(!fallback && order!==worker?.order)return {...preview,prepared:false}
+  const {head,branch}=revision(p)
+  if(!head || branch!==run.candidate.branch)throw Error('Render the final text on the committed task branch.')
+  if(run.ci?.tree)checkCommit(p,run,run.ci.tree,head)
+  const old=run.publicationText
+  const same=old?.head===head && old.token===preview.candidate
+  run.publicationText={head,token:preview.candidate,session:run.session,text:preview.body,
+    previous:same?old.previous:old?.confirmed,via:fallback?choice.slice(11):worker.agent}
+  return {...preview,prepared:true,head,via:run.publicationText.via,body:section(preview.body,head)}
+}

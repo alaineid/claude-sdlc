@@ -1,0 +1,77 @@
+{
+  "analyst": {
+    "low": "haiku/low",
+    "standard": "sonnet/medium",
+    "high": "sonnet/high",
+    "escalated": "opus/xhigh"
+  },
+  "architect": {
+    "low": "sonnet/medium",
+    "standard": "opus/high",
+    "high": "opus/xhigh",
+    "escalated": "opus/xhigh"
+  },
+  "diagnostician": {
+    "low": "sonnet/medium",
+    "standard": "sonnet/high",
+    "high": "opus/xhigh",
+    "escalated": "opus/xhigh"
+  },
+  "developer": {
+    "low": "sonnet/low",
+    "standard": "sonnet/high",
+    "high": "opus/high",
+    "escalated": "opus/xhigh"
+  },
+  "tester": {
+    "low": "sonnet/low",
+    "standard": "sonnet/medium",
+    "high": "sonnet/high",
+    "escalated": "opus/xhigh"
+  },
+  "reviewer": {
+    "low": "sonnet/medium",
+    "standard": "opus/high",
+    "high": "opus/xhigh",
+    "escalated": "opus/xhigh"
+  },
+  "security-reviewer": {
+    "low": "opus/high",
+    "standard": "opus/high",
+    "high": "opus/high",
+    "escalated": "opus/xhigh"
+  },
+  "data-reviewer": {
+    "low": "opus/high",
+    "standard": "opus/high",
+    "high": "opus/high",
+    "escalated": "opus/xhigh"
+  },
+  "compatibility-reviewer": {
+    "low": "sonnet/high",
+    "standard": "sonnet/high",
+    "high": "sonnet/high",
+    "escalated": "opus/xhigh"
+  },
+  "correctness-reviewer": {
+    "low": "opus/xhigh",
+    "standard": "opus/xhigh",
+    "high": "opus/xhigh",
+    "escalated": "opus/xhigh"
+  },
+  "ui-reviewer": {
+    "low": "sonnet/high",
+    "standard": "sonnet/high",
+    "high": "sonnet/high",
+    "escalated": "opus/xhigh"
+  },
+  "performance-reviewer": {
+    "low": "sonnet/high",
+    "standard": "sonnet/high",
+    "high": "sonnet/high",
+    "escalated": "opus/xhigh"
+  },
+  "pr-assistant": {
+    "low": "haiku/low"
+  }
+}

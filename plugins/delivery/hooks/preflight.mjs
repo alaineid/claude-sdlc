@@ -1,0 +1,394 @@
+// Never execute, approve or log commands. Only normalize supported search
+// filters on an active run after checking the operation and checkpoint.
+import {readFileSync,statSync,lstatSync,writeFileSync,realpathSync} from 'node:fs'
+import {isAbsolute,join} from 'node:path'
+import {coordinatorSearch,handbackProblem} from './discovery.mjs'
+import {nativeFilter,checkoutList} from './globs.mjs'
+import {discoveryRoles} from '../scripts/policy.mjs'
+import {commandProblem,fetchProblem,monitorProblem} from './commands.mjs'
+import {project} from '../scripts/store.mjs'
+import {publicationProblem} from './publication.mjs'
+import {scopeShell} from './shell.mjs'
+import {implementing,reviewing,pendingFollowup} from './invocation.mjs'
+import {capacityRead,evidenceRead,finalGitRead} from './evidence.mjs'
+
+const azureCreate='Check for a matching PR first. For creation use az repos pr create with explicit organization, project, repository, source and target, and --draft false. Read back the PR before any retry.'
+const discover='An input path is missing. Use Glob first. If Glob is unavailable use inspect.mjs paths from the worktree root or a scoped directory listing. Use Grep or Read on the discovered paths. Check all intended inputs before drawing conclusions.'
+const quote='Quote the complete filter value, for example --include="*.ts". If this role lacks Grep, use inspect.mjs search with a quoted filter. Check paths with inspect.mjs paths first.'
+
+function missing(cwd,path,link=false) {
+  if(!path || path.startsWith('~') || path.split('/').includes('..'))return false
+  try {
+    const stat=link?lstatSync:statSync
+    stat(isAbsolute(path)?path:join(cwd,path))
+  } catch(e) {return e.code==='ENOENT'||e.code==='ENOTDIR'}
+  return false
+}
+
+function search(input,cwd) {
+  if(typeof input.path==='string' && missing(cwd,input.path))return discover
+  if(typeof input.pattern!=='string')return
+  // Ignore escaped punctuation and character classes. Leave complex patterns to Grep.
+  const p=input.pattern.replace(/\\[^\n]|\[[^\]\n]*\]/g,m=>m==='\\n'?'\n':' ')
+  if(/\(\?<?[!=]/.test(p))return 'Grep does not support lookaround. Search the positive terms first and inspect their context.'
+  if(/(^|[^\\])(?:\\\\)*\\[1-9]/.test(input.pattern))return 'Grep does not support backreferences. Match the terms independently and inspect their context.'
+  if(!input.multiline && p.includes('\n'))return 'Use multiline: true for a cross-line Grep pattern or search one line at a time.'
+}
+
+// Only recognize simple, literal arguments. Decline to interpret compound shell
+// syntax, expansions, escapes outside quotes or arbitrary executable options.
+function shell(command,cwd,inspection) {
+  if(typeof command!=='string'||command.length>16384)return
+  if(command.includes('--test-shard=') && /\]\s*=\s*\$!/.test(command) && /\bwait\s+\$\w+\[/.test(command))
+    return 'Launch each test shard in its own background Bash call and collect its exit status via completion notifications. Shell PID arrays vary across shells.'
+  if(/[\r\n]/.test(command))return
+  if(/^\s*stat\s+-f\s+['"]?%/.test(command))return 'The stat -f format varies between BSD and GNU. Use ls -l on confirmed paths or read the prior result directly.'
+  if(/(?:^|[;&]\s*)az +devops +invoke\b/i.test(command) && / --area[ =]git\b/i.test(command) &&
+     / --resource[ =]pullrequests\b/i.test(command) && / --http-method[ =]post\b/i.test(command))
+    return azureCreate
+  if(/^\s*az +pipelines +build +list\b.* +--query-order(?:=| )/.test(command) ||
+     (/^\s*az +devops +invoke\b/.test(command) && / --area[ =]test\b/.test(command) &&
+      / --resource[ =]runs\b/.test(command) && /buildUri=/i.test(command) && !/runId=/i.test(command)))
+    return 'Use ci-watch.mjs with --evidence for the current PR policy build and its published test runs. See ci.md. Do not infer the build from queue order.'
+  if(!/^\s*(?:grep|rg|ls|cat|node|sed|cp|npm)\s/.test(command))return
+  const words=[]
+  const token=/\s+|'([^']*)'|"([^"$\x60]*)"|[^\s'"\\$\x60;&|<>()#]+/y
+  let i=0, word='', started=false, unsafe=false, filter=false
+  while(i<command.length){
+    const part=token.exec(command)
+    if(!part)return filter?quote:undefined
+    i=token.lastIndex
+    if(/^\s/.test(part[0])){
+      if(started)words.push(word)
+      word='';started=false
+      continue
+    }
+    started=true
+    if(part[1]!==undefined)word+=part[1]
+    else if(part[2]!==undefined) {
+      if(/\\[\\"]/.test(part[2]))return
+      word+=part[2]
+    } else {
+      word+=part[0]
+      if(/[*?[\]{}]/.test(part[0])){
+        if(/^--(?:test-name-pattern|include|exclude|glob)=/.test(word))filter=true
+        unsafe=true
+      }
+      if(word.startsWith('~'))unsafe=true
+    }
+  }
+  if(started)words.push(word)
+  const [tool,...args]=words
+  if(filter && ['node','grep','rg'].includes(tool))return quote
+  if(unsafe)return
+  // npm exec can resolve a package via --prefix while ESLint still sees
+  // paths from the original cwd. Flag only a concrete, verifiable mismatch.
+  if(tool==='npm' && args[0]==='--prefix' && args.slice(2,5).join(' ')==='exec -- eslint'){
+    const dir=args[1],path=args.at(-1)
+    if(!path.startsWith('-') && !isAbsolute(path) && /\.[cm]?[jt]sx?$/.test(path) &&
+      dir && !isAbsolute(dir) && !dir.startsWith('~') && !dir.split('/').includes('..') &&
+      !/[\[*?{}]/.test(dir+path) && missing(cwd,path) && !missing(join(cwd,dir),path))
+      return 'The ESLint input exists only under the package. Run npm exec from the package working directory. Rebind a registered gate before running the corrected command.'
+  }
+  if(tool==='sed' && args[0]==='-i' && args[1]==='-e')
+    return 'In-place sed flags vary by platform. Use Edit for owned files or request a scoped fixture change.'
+  if(tool==='cp' && /^-(cR|Rc)$/.test(args[0]))
+    return 'Use a portable copy such as cp -R for an authorized fresh scratch directory. Verify the destination and required inputs first.'
+  if(tool==='cat'||tool==='ls'){
+    if(tool==='ls' && (args[0]==='-lT' && args[1] && !/^\d+$/.test(args[1]) ||
+        args[0]==='-l' && args[1]==='-D' && args[2]?.includes('%')))
+      return 'Use ls -l on confirmed paths. Timestamp flags differ between GNU and BSD tools.'
+    for(const arg of args){
+      if(arg==='-' || /^-[alhnd]+$/.test(arg))continue
+      if(arg.startsWith('-'))return
+      if(missing(cwd,arg,tool==='ls'))return discover
+    }
+    return
+  }
+  if(tool!=='grep'&&tool!=='rg')return
+  if(tool==='grep' && args.some(arg=>/^-\w*E\w*$/.test(arg)||arg==='--extended-regexp') &&
+     args.some(arg=>/(?:^|[^\\])(?:\.|\[\^[^\]\n]{1,32}\])\{0,(?:[5-9]\d|\d{3,})\}/.test(arg)))
+    return 'Large wildcard context ranges can exceed grep complexity limits. Search only the central terms with native Grep, then use Read on matching lines or -C for context.'
+  let expression=false,options=true
+  const positional=[]
+  for(let j=0;j<args.length;j++){
+    const arg=args[j]
+    if(options && arg==='--'){options=false;continue}
+    if(!options||!arg.startsWith('-')){positional.push(arg);continue}
+    if(arg==='-e'||arg==='--regexp'){expression=true;j++;continue}
+    if(/^(?:-[ABCmg]|--glob|--max-columns|--include|--exclude)$/.test(arg)){j++;continue}
+    if(/^(?:-[ABCm]\d+|--(?:glob|include|exclude|exclude-dir)=.+|--no-heading)$/.test(arg))continue
+    if(tool==='grep'?/^-[rRnEiIFwlHhsvxoc]+$/.test(arg):/^-[nFiwlHsvxoc]+$/.test(arg))continue
+    return
+  }
+  if(!expression)positional.shift()
+  for(const path of positional){
+    if(inspection?.quoting){
+      if(!path || path.startsWith('~'))return discover
+      try {statSync(isAbsolute(path)?path:join(cwd,path))} catch {return discover}
+      continue
+    }
+    if(missing(cwd,path))return expression?discover+' With -e, mark every expression with its own -e.':discover
+  }
+  if(inspection && positional.length && !positional.includes('-'))inspection.search=true
+}
+
+// Narrow fallback for the shell's unquoted --include=*.ext mistake.
+// Preserve every byte outside complete literal filter arguments. Never change
+// an expression, option argument, expansion, command chain or unknown flag.
+function quotedSearch(command){
+  const tool=/^\s*(grep|rg)\s/.exec(command)?.[1]
+  if(!tool || /[\x00-\x08\x0a-\x1f\x7f]/.test(command))return
+  const token=/\s+|'[^']*'|"(?:[^"$\x60\\]|\\[.()|+?*[\]{}^bswd-])*"|[\w./@%:,=+*?-]+/y
+  const filter=tool==='grep'?/^(--(?:include|exclude)=)(\*[\w.*?-]*)$/:/^(--glob=)(\*[\w.*?-]*)$/
+  let text='',end=0
+  while(end<command.length){
+    const part=token.exec(command)?.[0]
+    if(!part)return
+    end=token.lastIndex
+    if(/^\s/.test(part)){text+=part;continue}
+    if(end<command.length && !/\s/.test(command[end]))return
+    if(/^['"]-/.test(part) || part==='--' || /^-(?:[eABCmg]|-(?:regexp|include|exclude|glob|max-columns))$/.test(part))return
+    const match=filter.exec(part)
+    if(!match && /[*?]/.test(part) && !/^['"]/.test(part))return
+    text+=match?match[1]+'"'+match[2]+'"':part
+  }
+  if(text!==command)return text
+}
+
+// Guard only recognizable whole-suite invocations in clearly named scratch
+// mutation directories. Unknown runners keep their own project-specific rules.
+function mutationSuite(command){
+  const invocation=command.split(/[>|;]/,1)[0].trim()
+  if(!/(?:^|\/)(?:scratchpad|tmp|temp)\/(?:[^\s]*\/)?(?:mut|mutants?|mutations?)(?:[-_/\s'"]|$)/i.test(invocation))return false
+  const runner=invocation.split('&&').at(-1).trim()
+  if(/^dotnet test(?:\s|$)/.test(runner))
+    return !/\s(?:--filter|--test-case-filter|--class|--method|--treenode-filter|--filter-class|--filter-method)(?:\s|=)/.test(runner)
+  if(/^(?:mono\s+)?\S*xunit\.console\.exe\s+\S+\.dll\b/i.test(runner))
+    return !/\s-(?:method|class|namespace|trait)\s+\S/i.test(runner)
+  return /^(?:npm test|npm run test|pnpm test|yarn test|node --test|pytest|cargo test|go test \.\/\.\.\.)$/.test(runner)
+}
+
+// Catch obvious, unregistered full checks during the focused tester assignment.
+// Leave custom scripts and filtered selections to the explicit project gate list.
+function broadCheck(command){
+  const cmd=command.split('&&').at(-1).trim().replace(/\s+/g,' ')
+  if(/^(?:npm|pnpm|yarn) (?:--prefix (?:\S+|"[^"]+"|'[^']+') )?(?:run )?(?:test(?::ci)?|bench(?:mark)?|typecheck|check|build)$/.test(cmd))return true
+  if(/^(?:pytest|python[\d.]* -m (?:pytest|unittest discover)|cargo test|go test \.\/\.\.\.|node --test)$/.test(cmd))return true
+  if(/^(?:\S*\/)?dotnet test(?: |$)/.test(cmd))return !/ --(?:filter|test-case-filter|class|method|treenode-filter|filter-class|filter-method)(?: |=)/.test(cmd)
+  return false
+}
+
+// This module handles exactly one hook call. Share only project discovery,
+// never a review verdict or a file digest, between guards in this call.
+const verifyBy=performance.now()+12000
+const projects=new Map()
+function checkout(cwd){
+  if(!projects.has(cwd))projects.set(cwd,{...project(cwd),verifyBy})
+  return projects.get(cwd)
+}
+
+async function workPolicy(event){
+  const {cwd,session_id,agent_type:role,tool_name,tool_input}=event
+  const inspection={}
+  const bash=tool_name==='Bash'
+  const native=tool_name==='Glob'||tool_name==='Grep'
+  let filter=native?nativeFilter(tool_name,tool_input):undefined
+  const reason=bash?shell(tool_input.command,cwd,inspection):
+    tool_name==='Grep'?search(tool_input,cwd):tool_name==='Glob' && missing(cwd,tool_input.path)?discover:undefined
+  if(role && reason && reason!==quote)return reason
+  const fallback=role?(reason || (filter?'Use one simple glob per search outside an active checkpoint.':undefined)):undefined
+  if(!session_id || (bash && typeof tool_input.command!=='string'))return fallback
+  try {
+    const {active,sessionRun}=await import('../scripts/store.mjs')
+    const p=checkout(cwd)
+    const run=reason===azureCreate?sessionRun(p,session_id):active(p).find(r=>r.session===session_id && r.workflowVersion>=2)
+    if(run?.phase==='complete' && (run.pr || run.scope==='local'))return fallback
+    if(!run && pendingFollowup(event,p)){
+      const stop='Start a new checkpoint for the explicit follow-up before changing files or publishing. Preserve the previous run.'
+      if(['Edit','Write','MultiEdit','NotebookEdit'].includes(tool_name))return stop
+      if(bash){
+        const {coordinatorWrite}=await import('../scripts/generated.mjs')
+        if(coordinatorWrite({root:p.root,delegation:true},{...event,agent_type:undefined,agent_id:undefined}) ||
+          /\bgit\b[^;&|\n]*\s(?:add|commit|push|apply|merge|rebase)\b/.test(tool_input.command))return stop
+      }
+    }
+    const isolated=!run && (reviewing(event) || implementing(event))
+    if(!run && !isolated)return fallback
+    if(bash)scopeShell(session_id,p.root)
+    if(bash){
+      const problem=fetchProblem(tool_input.command) || monitorProblem(tool_input.command,cwd) || commandProblem(tool_input.command,cwd,shell)
+      if(problem)return problem
+    }
+    if(!run)return reason || (typeof filter==='string'?filter:filter?
+      'Prepare this single normalized search filter before retrying: '+(tool_name==='Glob'?filter.pattern:filter.glob):fallback)
+    if(bash || run.protectedPaths?.length){
+      const {generatedWrite}=await import('../scripts/generated.mjs')
+      const stop=generatedWrite(run,cwd,tool_name,tool_input,false,p)
+      if(stop)return stop
+    }
+    if(run.delegation && !role && !event.agent_id){
+      const {coordinatorWrite}=await import('../scripts/generated.mjs')
+      const reason=coordinatorWrite(run,event)
+      if(reason)return reason
+    }
+    if(['Edit','Write','MultiEdit','NotebookEdit'].includes(tool_name))return
+    if(tool_name==='SubagentHandback')return handbackProblem(run,role,tool_input.message)
+    if(reason && reason!==quote)return reason
+    if(typeof filter==='string' && tool_name==='Glob' && realpathSync(cwd)===p.root && checkoutList(tool_input,cwd))filter=undefined
+    if(typeof filter==='string')return filter
+    let updatedInput=filter
+    if(filter)event={...event,tool_input:filter}
+    if(reason===quote){
+      // Search only. Permit a literal exclusion and/or a bounded head,
+      // optionally suppressing stderr. Validate the producer separately.
+      const suffix=/(?: +2>\/dev\/null)?(?: +\| +grep +-v +[\w.][\w.-]{0,80})? +\| +head +(?:-n +|-)[1-9]\d{0,2}$/.exec(tool_input.command)?.[0]??''
+      const command=quotedSearch(tool_input.command.slice(0,tool_input.command.length-suffix.length))
+      if(!command || run.workflowVersion<7 || run.verification?.hold)return quote
+      inspection.quoting=true
+      const invalid=shell(command,cwd,inspection)
+      if(invalid || !inspection.search)return invalid||quote
+      const corrected=command+suffix
+      if(suffix)inspection.search=false
+      if(run.work?.gates?.length){
+        const {gateId,equivalentGate}=await import('../scripts/checks.mjs')
+        if([tool_input.command,corrected].some(cmd=>run.work.gates.includes(gateId(cmd,p.root,cwd)) ||
+          equivalentGate(run,cmd,cwd)!==-1))return 'Do not change a registered check. Ask the coordinator to rebind its quoted filter.'
+      }
+      updatedInput={...tool_input,command:corrected}
+      event={...event,tool_input:updatedInput}
+    }
+    const decision=await policyForRun(p,run,event,inspection)
+    if(!updatedInput || typeof decision==='string' || decision?.permissionDecision)return decision
+    if(event.permission_mode==='auto')return filter?
+      'Prepare this single normalized search filter before retrying: '+(tool_name==='Glob'?filter.pattern:filter.glob):
+      quote
+    return {...decision,updatedInput}
+  }catch {return fallback}
+}
+
+async function policyForRun(p,run,event,inspection){
+  const {cwd,session_id,agent_id,agent_type:role,tool_input:{command}}=event
+  const {hash}=await import('../scripts/store.mjs')
+  if(event.tool_name==='Bash'){
+    if(run.testPolicy?.mode==='ci-only'){
+      const {testInvocation,liveTarget}=await import('../scripts/test-policy.mjs')
+      if(testInvocation(command) && !liveTarget(run,event))return 'Tests are CI-only in this project. Use permitted static checks, then the PR policy build. For an explicitly authorized external live case see ci.md for the required environment, mapped row and named test.'
+    }
+    if(!run.verification?.fullMutations && role && mutationSuite(command))
+      return 'Use the focused regression selection for this scratch mutation. Check the clean control first. Keep required suites on the actual candidate.'
+    if(/xunit\.console/i.test(command)){
+      const {runnerProblem}=await import('../scripts/runner.mjs')
+      const problem=runnerProblem(p,run,event)
+      if(problem)return problem
+    }
+    const tester=role==='delivery:tester'
+    if(run.workflowVersion>=3 && tester){
+      if(run.verification?.hold)return 'Confirmed blocker on this candidate. Start no further checks. Return the evidence collected so far to the coordinator.'
+      if(['ci-verified','deployment-pending'].includes(run.phase)){
+        if(evidenceRead(run,command))return
+        return 'Only read the verified PR and recorded build IDs with the matching host CLI, git -c core.fsmonitor=false status --short or git -c core.fsmonitor=false show --stat HEAD. Use Read for local evidence. Return missing evidence to the coordinator. No scripts or compound commands.'
+      }
+      if(run.phase!=='review')return 'Wait for the coordinator to freeze a new candidate before testing.'
+    }
+    if(run.work?.gates.length){
+      const {gateId,equivalentGate,reserve,validateGate}=await import('../scripts/checks.mjs')
+      const key=run.workflowVersion>=3?gateId(command,p.root,cwd):hash(command.trim())
+      const index=run.work.gates.indexOf(key)
+      if(index===-1){
+        const equivalent=equivalentGate(run,command,cwd)
+        if(equivalent!==-1)return 'G'+(equivalent+1)+' belongs to the independent tester, including reporting variants. Use the registered command and its saved output. Ask the coordinator for retry only after a changed prerequisite.'
+      }
+      if(index!==-1){
+        if(!tester)return 'G'+(index+1)+' belongs to the independent tester. Run a focused check instead or report the required exception to the coordinator.'
+        if(run.workflowVersion>=3){
+          if(!run.verification?.final)return 'Wait for final approval before starting G'+(index+1)+'. Report focused results now.'
+          const name='G'+(index+1)
+          if(run.workflowVersion>=5){
+            try {validateGate(command,p.root,name,cwd)}
+            catch(error){return error.message+' Return the missing prerequisite before retrying.'}
+          }
+          try {
+            const reason=reserve(p,run,index,event)
+            if(reason)return reason
+          } catch {return 'Cannot reserve this gate. Check the local delivery checkpoint before retrying.'}
+        }
+      }
+      if(index===-1 && tester && run.workflowVersion>=5 && run.verification.final){
+        // A validated literal file search is evidence collection. Check exact
+        // gates and equivalent commands first. Shell expressions still need review.
+        if(inspection.search || finalGitRead(run,command) || capacityRead(run,command))return
+        const {testInvocation,liveTarget}=await import('../scripts/test-policy.mjs')
+        if(testInvocation(command) && !liveTarget(run,event))
+          return 'Only registered final tests may run now. Never relabel a test as Support: or repeat focused runs. Return any gap to the coordinator.'
+        // Support calls are for setup and collecting results, never substitutes for a gate.
+        if(!/^Support:\s+\S/.test(event.tool_input.description??'') || broadCheck(command))
+          return 'This command does not match a registered final check. Use the exact G command or give the coordinator its ID and corrected command for rebind. Label only setup or evidence collection with Support: in the description.'
+      }
+    }
+    if(tester && run.workflowVersion>=3 && !run.verification.final && !run.verification.fullMutations && broadCheck(command))
+      return 'Defer broad checks until final. Return the command to the coordinator for registration and use a focused selection during review.'
+  }
+  if(!role && !agent_id && run.timeline?.at(-1)?.stage==='discovery'){
+    const {progress}=await import('../scripts/rounds.mjs')
+    return coordinatorSearch(p,run,event,progress(run).budget)
+  }
+  if(!role || !agent_id)return
+  if(role==='delivery:developer' && run.workflowVersion>=4){
+    const {inspectionLimit}=await import('./inspection.mjs')
+    const notice=inspectionLimit(p,run,event)
+    if(notice || event.tool_name!=='Bash')return notice
+  }
+  const {progress}=await import('../scripts/rounds.mjs')
+  const {budget}=progress(run)
+  if(budget?.discovery && discoveryRoles.includes(role.slice(9))){
+    const {discoveryLimit}=await import('./inspection.mjs')
+    const notice=discoveryLimit(p,run,event,budget)
+    if(notice)return notice
+  }
+  if(!budget?.reassess)return
+  // Atomic, content-free marker. No repeated prompts, timer or background process.
+  const key=hash(JSON.stringify([session_id,agent_id,budget.stage,budget.start]))
+  try {writeFileSync(join(p.dir,run.id+'.reminder-'+key),'',{flag:'wx',mode:0o600})}
+  catch {return}
+  return {additionalContext:'Delivery '+budget.stage+' has reached its '+budget.limitSeconds/60+
+    ' minute review point. Reassess remaining work now. Reuse verified inputs, drop optional probes and report blockers. Keep all mandatory checks and do not interrupt active work.'}
+}
+
+async function preflight(event){
+  const {agent_type:role,tool_input:input,tool_name:tool,cwd,session_id}=event
+  if(!input||typeof cwd!=='string'||!isAbsolute(cwd))return
+  if(tool==='Bash' && session_id && typeof input.command==='string' &&
+    /\b(?:gh\w* pr|glab mr|az repos pr)\b/.test(input.command)){
+    try{
+      const decision=publicationProblem(event,checkout(cwd))
+      if(decision)return decision
+    }catch{return 'Verify PR identity and publication state before proceeding.'}
+  }
+  if(tool==='Bash' && typeof input.command==='string' && /\bgit\b/.test(input.command)){
+    const {prematureGit}=await import('./git.mjs')
+    const reason=prematureGit(input.command,cwd,session_id,!!role || !!event.agent_id,event,checkout,reviewing)
+    if(reason)return reason
+  }
+  if(['Edit','Write','MultiEdit','NotebookEdit'].includes(tool) && session_id)return workPolicy(event)
+  // Include the coordinator only for a matching run in this session and checkout.
+  if(!role && !event.agent_id && session_id && ['Bash','Grep','Glob'].includes(tool))return workPolicy(event)
+  if(typeof role!=='string'||!role.startsWith('delivery:'))return
+  const routes=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url)))
+  if(!Object.hasOwn(routes,role.slice(9)))return
+  if(tool==='Read' && typeof input.file_path==='string' && missing(cwd,input.file_path))return discover
+  if(tool==='Grep'||tool==='Glob')return workPolicy(event)
+  if(tool==='SubagentHandback' || tool==='Bash' || ((role==='delivery:developer' || discoveryRoles.includes(role.slice(9))) &&
+    tool==='Read'))return workPolicy(event)
+}
+
+const event=JSON.parse(readFileSync(0,'utf8'))
+if(event.agent_type?.startsWith('delivery:')){
+  const {observeWorker}=await import('../scripts/workers.mjs')
+  observeWorker(event)
+}
+const result=await preflight(event)
+if(result){
+  const output=typeof result==='string'?{permissionDecision:'deny',permissionDecisionReason:result}:result
+  console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',...output}}))
+}

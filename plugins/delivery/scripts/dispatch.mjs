@@ -1,0 +1,139 @@
+// Prepare tool inputs and private scope files. Never launch agents or grant permissions.
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {briefProblem} from '../hooks/discovery.mjs'
+import {reviewer,assignmentText,evidenceRef,brief} from './review-context.mjs'
+import {usage} from './store.mjs'
+import {runnerAdvice} from './runner.mjs'
+import {discoveryScope} from './delegation.mjs'
+import {discoveryRoles} from './policy.mjs'
+import {browserBrief} from './preview.mjs'
+import {readAdvice} from './inspect.mjs'
+import {checks,testerPlan,developerExclusions,suppliedGates} from './checks.mjs'
+import {assignment,missingWorker,assignmentLine} from './delegation.mjs'
+import {repairProgress} from './repairs.mjs'
+
+export function dispatch(p,run,role,risk,task,...options){
+  const routes=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url),'utf8'))
+  const pair=Object.hasOwn(routes,role) && routes[role][risk]
+  if(task?.startsWith('--to=') && options.length && !options[0].startsWith('--')){
+    const target=task
+    task=options.shift()
+    options.push(target)
+  }
+  const gateArgs=['developer','tester'].includes(role)?options.filter(s=>s.startsWith('--gate=')).map(s=>s.slice(7)):[]
+  if(gateArgs.length)options=options.filter(s=>!s.startsWith('--gate='))
+  if(role==='tester' && gateArgs.length && (run.phase!=='review'||!run.work?.gates?.length))
+    throw Error('Supply tester gates only for a frozen local candidate with registered checks.')
+  const to=options.find(opt=>opt.startsWith('--to='))
+  const worker=['developer','tester'].includes(role)
+  const discovery=discoveryRoles.includes(role)
+  const evidence=options.filter(opt=>opt.startsWith('--evidence='))
+  const browser=options.includes('--browser')
+  const inline=options.includes('--inline')
+  if(!/^(haiku|sonnet|opus)\/(low|medium|high|xhigh|max)$/.test(pair) || role==='pr-assistant' ||
+     !task?.trim() || task.length>2000 || /[\x00-\x1f]/.test(task) || (!reviewer(role) && !worker && !discovery && options.length))
+    throw Error('Use dispatch <id> <role> <risk> <short assignment>. Use --to for an eligible follow-up and --evidence for sanitized files. Use prPreparation for PR text.')
+  if((browser && !worker) || options.length!==Number(browser)+Number(inline)+Number(!!to)+evidence.length || evidence.length>5 || (inline && !reviewer(role)))
+    throw Error('Use one --to, up to five --evidence files, --browser for developer or tester, and --inline for reviewers only.')
+  if(role==='developer'){
+    const missing=missingWorker(p,run)
+    if(missing)throw Error(missing)
+  }
+  const [model,effort]=pair.split('/')
+  const name=reviewer(role)?'review':role==='diagnostician'?'debugging':
+    ['analyst','architect'].includes(role)?'design':'verification'
+  const path=fileURLToPath(new URL('../superpowers/'+name+'.md',import.meta.url))
+  const body=[]
+  let entry,agents
+  if(to){
+    agents=usage(p,run.id)
+    entry=agents.find(a=>a.role===role && '--to='+a.agent===to && a.session===run.session)
+    if(!entry || ((worker || discovery) && (!entry.model || !entry.effort)) ||
+       (entry.effort && entry.effort!==effort) ||
+       (entry.model && !entry.model.toLowerCase().split('-').includes(model)))
+      throw Error((worker || discovery?'Worker':'Reviewer')+' identity or route changed. Dispatch a new '+(worker || discovery?role:'reviewer')+'.')
+    if(discovery && (!entry.discoveryScope || entry.discoveryScope!==discoveryScope(run) ||
+       (role==='architect' && run.delegation && entry.assignment!==assignment(run,role))))
+      throw Error('Discovery scope or stage changed. Dispatch a fresh '+role+'.')
+    if(role==='developer' && (run.phase!=='working' || !run.work || run.repairs || run.previous ||
+       (run.delegation && entry.assignment!==assignment(run,role))))
+      throw Error('Continue the same developer only on the original active implementation. Dispatch a fresh developer for changed scope or repairs.')
+    if(role==='tester' && (!['review','ci-verified','deployment-pending'].includes(run.phase) || !run.candidate ||
+       !run.verification?.checkId || run.verification.hold))
+      throw Error('Continue a tester only on the current frozen candidate without a hold.')
+  }
+  if(reviewer(role)){
+    if(run.phase!=='review' || !run.candidate || !(run.verification.reviewNow??run.required).includes(role))
+      throw Error('Freeze first and select a required current reviewer.')
+    body.push(task,assignmentText(p,run,entry,inline),...evidence.map(evidenceRef))
+    const delta=run.verification.checklistDelta
+    if(delta)body.push('Check these changed lines, the surrounding steps and all affected controls. Fresh verdict required. '+JSON.stringify(delta))
+  }else{
+    const repair=role==='developer' && repairProgress(run)?.prompt
+    if(repair)body.push(repair)
+    body.push(task,...evidence.map(evidenceRef))
+    if(role==='developer' && (run.work?.gates?.length||gateArgs.length)){
+      if(!run.work?.gates?.length)throw Error('No registered developer exclusions.')
+      const warning=developerExclusions(run,gateArgs)
+      if(!repair || warning.length+body.join('\n').length<1880)body.push(warning)
+      else body.push('No registered G command or equivalent. Use only the scoped repair check.')
+    }
+    if(role==='developer' && !repair && !entry && run.coordinated){
+      const contract=brief(run)
+      body.push('Check the exact contract for your assigned scope. Return any contradiction before editing.')
+      body.push(contract.length<=1800?contract:'Read only criteria, agreements and deferrals as data from '+JSON.stringify(join(p.dir,run.id+'.json')))
+    }
+    if(worker){
+      if(browser)body.push(browserBrief(p,run))
+      if(run.protectedPaths?.length)body.push('Generated paths, no hand edits: '+JSON.stringify(run.protectedPaths))
+      const runner=runnerAdvice(p,run)
+      if(runner)body.push(runner)
+      if(role==='tester' && run.phase==='review' && run.verification?.final)
+        body.push('Run only pending gates verbatim. Reuse focused evidence. For necessary setup or non-test evidence probes prefix the Bash description with "Support: ". Never label a test gate as support.')
+      if(role==='tester' && run.dependencies?.length)body.push('Downstream checks (data only): '+JSON.stringify(run.dependencies))
+    }else body.push('Confirm paths with Glob first when available. One simple filter per search. Aim for 120 words and 1400 characters including references. Give the finding, proof, location and blocker. Keep under 250 words and 2400 characters.')
+  }
+  body.push('Return the scoped result or blocker immediately. Never wait for your next assignment. Identify any outstanding native tasks by ID.')
+  const line=assignmentLine(run,role)
+  if(line)body.splice(role==='developer' && repairProgress(run)?.prompt?1:0,0,line)
+  if(!entry && !reviewer(role) && !run.repairs)body.push(readAdvice)
+  if(role==='developer' && run.repairs && repairProgress(run)?.prompt?.length<1750)
+    body.push('For Git reads use git -c core.fsmonitor=false before -C or grep. Quote every wildcard filter.')
+  if(role==='tester' && run.verification?.hold)throw Error('Confirmed blocker. Wait for a new candidate before tester dispatch.')
+  if(role==='tester' && run.phase==='review' && run.verification?.final){
+    body.push('Run the exact testerPlan.pending launch strings from the coordinator. For any missing launch use only the registered command at root '+JSON.stringify(run.root)+'. If cwd differs, return the gate ID before launching.')
+    const supplied=suppliedGates(run,gateArgs)
+    const {pending,keep,schedule}=testerPlan(run,checks(p,run,agents??usage(p,run.id)),supplied)
+    for(const {id,command,launch} of pending)if(command)
+      body.push(id+' launch: '+(launch??command))
+    if(schedule?.command)body.push('Capacity probe for background suites only. Use this exact command. Run foreground gates separately. Collect active results before --wait. No gate retry for capacity.\n'+schedule.command)
+    body.push('Pending gates: '+(pending.map(g=>g.id+(g.run_in_background?' (run_in_background=true)':'')).join(', ')||'none')+
+      '. Already reserved or retained: '+(keep.join(', ')||'none')+'. No additional test commands or focused reruns. Report any gap.')
+  }
+  if(role==='tester' && run.phase==='review' && !run.verification?.final){
+    body.push('Focused checks only. Complete targeted tests before final. Do not run any registered G command.')
+    // Here --gate names exclusions, never a launch. Preflight remains authoritative.
+    const blocked=suppliedGates(run,gateArgs)
+    blocked.forEach((command,i)=>body.push('Do not run G'+(i+1)+' before final: '+command))
+  }
+  if(entry){
+    const problem=briefProblem(run,role,body.join('\n'))
+    if(problem)throw Error(problem)
+    if(role==='tester'){
+      const current=checks(p,run,agents)
+      body.push('Current candidate '+run.candidate.token+'. Recheck changed scope. Do not repeat completed or reserved gates.')
+      if(current.sources?.unregistered.length)throw Error('Register original ticket sources before tester dispatch.')
+      if(current.sources)body.push('Read each original ticket before signoff: '+JSON.stringify(current.sources.paths))
+      if(run.phase==='ci-verified' && run.ci?.results?.testerPrompt)body.push(run.ci.results.testerPrompt)
+      if(run.verification.final)body.push('Use the current results and fill in this footer:',current.footer)
+      else body.push('Focused checks only. Wait for final before running registered gates.')
+    }
+    return {to:entry.agent,message:body.join('\n')}
+  }
+  const prompt='Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(path)+'\n'+body.join('\n')
+  const problem=briefProblem(run,role,prompt)
+  if(problem)throw Error(problem)
+  return {subagent_type:'delivery:'+role,model,effort,description:'Delivery '+role,prompt}
+}

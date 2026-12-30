@@ -1,0 +1,128 @@
+// A per-user CPU budget for coordinated local suites. Never share gate results,
+// test commands, permissions or checkout state across sessions.
+import os,{homedir} from 'node:os'
+import {join} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {randomUUID} from 'node:crypto'
+import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from 'node:fs'
+import {reservation} from './gate-output.mjs'
+import {hash,load,project} from './store.mjs'
+import {taskState,validTask} from './native-task.mjs'
+
+const dir=join(homedir(),'.claude','delivery-v1','test-slots')
+const n=Number(process.env.DELIVERY_TEST_SLOTS)
+const capacity=Number.isInteger(n)&&n>0&&n<=64?n:Math.max(1,Math.min(8,(os.availableParallelism?.()??os.cpus().length)-2))
+const sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms)
+export function weight(command){
+  const match=/(?:^|\s)(?:--(?:test-concurrency|maxWorkers|max-workers|workers|parallel)|-n)(?:=|\s+)([1-9]\d*)(?=\s|$)/i.exec(command)
+  if(match)return Math.min(64,Number(match[1]))
+  if(/(?:^|\s)(?:--runInBand|--no-file-parallelism|--workers=1|run\s+check)\b/.test(command))return 1
+  // Uncapped parallel runners can already occupy most cores by themselves.
+  return /(?:^|\s)(?:node\s+--test|vitest|jest|go\s+test|cargo\s+test)(?:\s|$)/.test(command)?capacity:2
+}
+function slots(run,index){
+  const count=run.work.slots?.[index]
+  return Math.min(capacity,Number.isInteger(count)&&count>0?count:2)
+}
+function locked(fn){
+  mkdirSync(dir,{recursive:true,mode:0o700})
+  if(!lstatSync(dir).isDirectory())throw Error('Unsafe schedule directory')
+  const lock=join(dir,'.lock'),key=randomUUID(),until=Date.now()+600
+  for(;;){
+    try{writeFileSync(lock,key,{flag:'wx',mode:0o600});break}
+    catch(e){
+      if(e.code!=='EEXIST'||Date.now()>until)throw e
+      try{
+        const stat=lstatSync(lock)
+        if(stat.isFile()&&Date.now()-stat.mtimeMs>15000)unlinkSync(lock)
+      }catch(e){if(e.code!=='ENOENT')throw e}
+      sleep(12)
+    }
+  }
+  try{return fn()}finally{if(readFileSync(lock,'utf8')===key)unlinkSync(lock)}
+}
+function available(clean){
+  let free=capacity
+  if(!existsSync(dir))return free
+  if(!lstatSync(dir).isDirectory())throw Error('Unsafe schedule directory')
+  for(const name of readdirSync(dir)){
+    if(!/^[a-f0-9]{64}$/.test(name))continue
+    const file=join(dir,name)
+    try{
+      const stat=lstatSync(file)
+      if(!stat.isFile())continue
+      const item=JSON.parse(readFileSync(file,'utf8'))
+      const state=taskState(item)
+      // A lost launch and an orphaned native job have different timeouts.
+      const age=Date.now()-Math.max(stat.mtimeMs,state.mtime??0)
+      if(state.status==='ended'||age>(item.taskId?7200000:120000)){
+        if(clean)unlinkSync(file)
+      }else free-=Number.isInteger(item.weight)?item.weight:capacity
+    }catch(e){if(e.code!=='ENOENT')throw e}
+  }
+  return Math.max(0,free)
+}
+export function scheduleCommand(run,indexes){
+  if(!run.coordinated||!indexes.length)return
+  const path=fileURLToPath(import.meta.url)
+  if(/["$\x60\\\r\n]/.test(path)||!/^\w[\w-]*$/.test(run.session))return
+  return 'node '+JSON.stringify(path)+' '+run.id+' '+run.session+' '+indexes.map(i=>'G'+(i+1)).join(' ')
+}
+export function schedule(run,indexes){
+  if(!run.coordinated||!indexes.length)return
+  const free=available(false),batch=[],waiting=[]
+  let remaining=free
+  for(const i of indexes){
+    const cost=slots(run,i)
+    if(cost<=remaining){batch.push('G'+(i+1));remaining-=cost}
+    else waiting.push('G'+(i+1))
+  }
+  return {capacity,free,batch,waiting,ready:waiting.length===0}
+}
+function fileFor(run,key){return join(dir,hash(JSON.stringify([run.root,run.id,key])))}
+function write(file,item){
+  const tmp=file+'.'+randomUUID()
+  writeFileSync(tmp,JSON.stringify(item),{flag:'wx',mode:0o600})
+  renameSync(tmp,file)
+}
+export function claim(run,index,key){
+  if(!run.coordinated)return
+  return locked(()=>{
+    const cost=slots(run,index),file=fileFor(run,key)
+    if(available(true)<cost||existsSync(file))
+      return 'Test capacity busy. No attempt spent. Wait with schedule.mjs for G'+(index+1)+' and launch only pending gates in batch.'
+    write(file,{weight:cost})
+  })
+}
+export function settle(run,key,output){
+  if(!run.coordinated||!key)return
+  locked(()=>{
+    const file=fileFor(run,key)
+    if(!existsSync(file)||!lstatSync(file).isFile())return
+    const item=JSON.parse(readFileSync(file,'utf8'))
+    if(item.taskId)return
+    if(!output)unlinkSync(file)
+    else if(validTask(output.taskId,output.path))write(file,{...item,taskId:output.taskId,path:output.path})
+  })
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  try{
+    const [id,session,...args]=process.argv.slice(2),p=project(process.cwd())
+    const wait=args.at(-1)==='--wait'
+    if(wait)args.pop()
+    const until=Date.now()+(wait?90000:0)
+    const indexes=[...new Set(args)].map(key=>/^G[1-9]\d*$/.test(key)?Number(key.slice(1))-1:-1)
+    let plan
+    do{
+      const run=load(p,id)
+      if(!indexes.length||run.session!==session||run.phase!=='review'||!run.coordinated||
+        !run.verification?.final||run.verification.hold||!run.suiteCapture||indexes.some(i=>i<0||!run.work.gates[i]))
+        throw Error('Supply the active session and registered final suite IDs.')
+      const pending=indexes.filter(i=>run.work.capture?.[i]&&!run.verification.passed?.includes('G'+(i+1))&&!existsSync(reservation(p,run,i)))
+      plan=schedule(run,pending)??{ready:true,batch:[],waiting:[]}
+      if(plan.batch.length||plan.ready||Date.now()>=until)break
+      sleep(1200)
+    }while(true)
+    console.log(JSON.stringify(plan))
+  }catch(error){console.error(error.message);process.exitCode=1}
+}

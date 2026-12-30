@@ -1,0 +1,63 @@
+// The user prompt event is the sole source of exceptions. Ordinary prompts stay private.
+import {commandTitle,reviewTitle} from '../scripts/session-title.mjs'
+import {intake} from './invocation.mjs'
+import {readFileSync} from 'node:fs'
+import {active,load,project,save,usage} from '../scripts/store.mjs'
+import {approveBootstrap} from '../scripts/bootstrap.mjs'
+import {approve} from '../scripts/deferrals.mjs'
+import {allowPendingPush,holdPush,pushKeys} from '../scripts/push-condition.mjs'
+
+function record(event){
+  if(event.hook_event_name!=='UserPromptSubmit' || typeof event.prompt!=='string' ||
+     !event.session_id || event.agent_id || event.agent_type)return
+  const text=event.prompt.trim()
+  const id=/^(?:approve deferral|approve bootstrap|allow push for CI) ([a-f0-9]{10}) /.exec(text)?.[1]
+  // An explicit request for checks after a merge is a hold, never a grant
+  // to run a command. Store no user text, and touch only the same session.
+  const requested=/\b(?:run|rerun|execute)\b.{0,110}\b(?:tests?|suite|checks?)\b/i.test(text) &&
+    /\b(?:merged|after merge|post[- ]merge|after deployment)\b/i.test(text)
+  if(requested && !text.startsWith('/')){
+    const projectInfo=project(event.cwd)
+    const candidates=active(projectInfo,true).filter(r=>[r.session,r.syncSession].includes(event.session_id) &&
+      r.pr && ['complete','ci-verified','deployment-pending'].includes(r.phase) && r.scope!=='local')
+    const run=candidates.sort((a,b)=>String(b.updated).localeCompare(String(a.updated)))[0]
+    if(run){
+      delete run.release
+      run.postRequest=true
+      save(projectInfo,run)
+      return 'Hold ticket changes. Map all requested follow-up checks with postcheck before any transition. Verify the exact merge, inspect authorized results and cleanup, then use a separate fresh sync --release. No permission is granted by this hook.'
+    }
+  }
+  const keys=pushKeys(text)
+  if(!id && !keys.length)return
+  const p=project(event.cwd)
+  const run=id?load(p,id):active(p).find(r=>r.session===event.session_id)
+  if(!run || run.session!==event.session_id || run.scope==='local' && keys.length)return
+  let message
+  if(keys.length)message=holdPush(run,keys)
+  else if(text.startsWith('approve bootstrap '))message=approveBootstrap(run,text)
+  else if(text.startsWith('allow push for CI '))message=allowPendingPush(run,usage(p,id),event)
+  else{
+    const key=approve(p,run,event)
+    if(key)message=key+' deferral recorded. Use report for the current footer. Keep this row DEFERRED in the PR and final report.'
+  }
+  if(!message)return
+  save(p,run)
+  return message
+}
+function hint(additionalContext,sessionTitle){
+  if(additionalContext || sessionTitle)console.log(JSON.stringify({hookSpecificOutput:{
+    hookEventName:'UserPromptSubmit',additionalContext:additionalContext||undefined,sessionTitle}}))
+}
+try {
+  const event=JSON.parse(readFileSync(0,'utf8'))
+  let title,review=false
+  const message=intake(event,(command,args)=>{
+    review=command==='review-pr'
+    title=review?reviewTitle(args):commandTitle(args)
+  })
+  // Review input cannot grant exceptions or add a hold to an implementation run.
+  const messages=[message,review || message?.startsWith('Explicit Desktop follow-up')?undefined:record(event)].filter(Boolean)
+  hint(messages.join('\n'),title)
+}
+catch {hint('Unable to record the user restriction or decision. Pause publication and check the delivery run.')}
