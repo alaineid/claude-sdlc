@@ -4,6 +4,17 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.22
+
+A session that starts another session with `/delivery:build-feature`, `/delivery:fix-bug` or `/delivery:review-pr` no longer needs the user to type the command again. This applies to all three commands.
+
+- **Desktop headings.** Claude Desktop adds its own `Task` and `Background` headings around the launch prompt. Delivery drops a `Task:` heading that only introduces another heading, keeps the background and restrictions, and reads the one command under the remaining `Task:`. Two commands or two separate Task sections are still refused, with the reason.
+- **Verified follow-ups.** When the transcript has no launch records, Delivery reads this session's own Claude Desktop record and compares the session that started it with the sender. The sender name in the message text is never trusted. A task that arrives while Claude is working now counts too. A follow-up can also start with the command itself.
+- **Several Claude profiles.** The Desktop data directory is found from the running CLI or, failing that, among the Claude directories beside the default one. The host session, account and organization IDs select the record. The hook opens the few files it needs by name and does not search the session store.
+- **Reasons.** A refused handoff says which check failed, such as an expired, repeated or changed task, another sender, or a missing Desktop record.
+
+Each task still works once, for five minutes, in the same folder and with the exact arguments. It grants no permission, approval or publication right. Sessions on another computer have no local Desktop record, so use a direct slash command there.
+
 ## Delivery 1.11.21
 
 All three commands flatten supported nested search patterns before execution. Reviewers read large patches in consecutive pages and compare changed managed and unmanaged outputs, including XML filenames with a `_managed` suffix. Differences and missing counterparts need review. A match alone cannot establish how a file was produced.
@@ -224,7 +235,7 @@ Task:
 
 Delivery checks the latest Desktop peer message against the recorded launch, sender, session, checkout and exact command. It also recognizes an explicit inline instruction such as `Next task for you: Azure Boards Task 1234. Run it with the delivery plugin: /delivery:build-feature 1234`. Each handoff expires after five minutes or a newer prompt and can load its skill once. It grants no approval for writes, publication or exceptions.
 
-The hook reads bounded portions of the local session transcript and looks up the sender's local Desktop session ID. Only a hashed receipt is added for replay protection. If Desktop metadata is unavailable, use a direct slash command. A denied delegation should stop and report the issue. The normal checkpoints and routed agents apply to both commands.
+The hook reads bounded portions of the local session transcript and the Desktop records of this session and its launcher. Only a hashed receipt is added for replay protection. If the refusal names missing Desktop records, use a direct slash command. A denied delegation should stop and report the issue. The normal checkpoints and routed agents apply to both commands.
 
 ## Delivery 1.10.4
 
@@ -250,7 +261,7 @@ A wait can return to its previous stage. The intake checks distinguish zero-padd
 
 ## Delivery 1.10.2
 
-Both commands accept a single explicit assignment in a new coordinator-launched session. Use a namespaced command on the line immediately after `Task:` and keep the exact arguments. For example
+All three commands accept a single explicit assignment in a new coordinator-launched session. Use a namespaced command on the line immediately after `Task:` and keep the exact arguments. Headings that Claude Desktop adds itself are fine. For example
 
 ```text
 Task:

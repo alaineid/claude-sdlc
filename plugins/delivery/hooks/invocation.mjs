@@ -6,6 +6,8 @@ import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {hash,project,sessionRun} from '../scripts/store.mjs'
 import {scopeShell} from './shell.mjs'
+import {Refused} from './desktop.mjs'
+import {launchTask} from './handoff.mjs'
 import {peerTask} from './peer-task.mjs'
 import {scopeReads} from './source.mjs'
 
@@ -104,24 +106,28 @@ export function intake(event,onCommand){
   markWork(event,direct && direct[1]!=='review-pr')
   scopeReads(event,direct && direct[1]!=='review-pr'?(direct[2]??''):undefined)
   if(direct)onCommand?.(direct[1],direct[2]??'')
-  if(!text.startsWith('Task:\n') && !text.startsWith('Background (from the session that started this one):\n'))return
-  if(text.match(/^Task:$/gm)?.length!==1 ||
-     text.match(/^[ \t]*\/(?:delivery:)?(?:build-feature|fix-bug|review-pr)\b/gm)?.length!==1)return
-  const match=/^Task:\n\/(delivery:(?:build-feature|fix-bug|review-pr))[ \t]+([^\x00-\x1f]+)$/m.exec(text)
-  if(!match || !match[2].trim())return
-  const [,name,args]=match
-  const value=digest(event,name,args.trim())
+  let task
+  try{task=launchTask(text)}
+  catch(error){
+    if(!(error instanceof Refused))throw error
+    return 'Delivery cannot start this delegated task. '+error.message+' Do not call its Skill or do the work manually. Report this and ask the launching session to send a corrected Task.'
+  }
+  if(!task)return
+  const {name,args}=task
+  const value=digest(event,name,args)
   mkdirSync(directory,{recursive:true,mode:0o700})
   writeFileSync(file,value,{flag:'wx',mode:0o600})
   onCommand?.(name.slice('delivery:'.length),args)
-  return 'For this explicit Delivery task use Skill once with '+name+' and the exact arguments from its Task line. Preserve all restrictions. This authorizes no additional actions.'
+  return 'For this explicit Delivery task use Skill once with '+name+' and the exact arguments from its Task line. Preserve all background and restrictions. This authorizes no additional actions.'
 }
 
 function guard(event){
   const {skill,args}=event.tool_input??{}
   if(event.tool_name!=='Skill' || !/^(?:delivery:)?(?:build-feature|fix-bug|review-pr)$/.test(skill))return
+  let reason=''
   try{
-    if(event.hook_event_name==='PreToolUse' && event.session_id && !event.agent_id && !event.agent_type && typeof args==='string'){
+    if(event.agent_id || event.agent_type)throw new Refused('Only the main conversation can start Delivery, not a subagent.')
+    if(event.hook_event_name==='PreToolUse' && event.session_id && typeof args==='string'){
       const file=marker(event.session_id)
       const stat=lstatSync(file,{throwIfNoEntry:false})
       const age=Date.now()-stat?.mtimeMs
@@ -129,21 +135,27 @@ function guard(event){
          readFileSync(file,'utf8')===digest(event,skill,args)){
         unlinkSync(file)
       }else{
+        // A waiting launch task explains a refusal better than a missing message does.
+        if(stat)reason=age<300000?'The Skill call does not match the command, exact arguments and folder of the launch task.':
+          'The launch task is more than five minutes old.'
         const message=peerTask(event)
-        if(!message)throw Error('Missing coordinator handoff')
         mkdirSync(directory,{recursive:true,mode:0o700})
         // Atomic single use even if two Skill calls arrive concurrently.
         const receipt=join(directory,'peer-'+hash(JSON.stringify([event.session_id,message])))
-        writeFileSync(receipt,'',{flag:'wx',mode:0o600})
+        try{writeFileSync(receipt,'',{flag:'wx',mode:0o600})}
+        catch(error){throw error.code==='EEXIST'?new Refused('This task was already used once. Ask the launching session to send a new message.'):error}
       }
       markReview(event,skill==='delivery:review-pr')
       markWork(event,skill!=='delivery:review-pr')
       scopeReads(event,skill==='delivery:review-pr'?undefined:args)
       return
     }
-  }catch{ /* Missing, expired or contested handoff. Fail closed for Delivery only. */ }
+  }catch(error){
+    // Missing, expired or contested handoff. Fail closed for Delivery only.
+    if(error instanceof Refused)reason||=error.message
+  }
   return {hookEventName:'PreToolUse',permissionDecision:'deny',
-    permissionDecisionReason:'Delivery needs a direct slash command or an explicit coordinator Task with the same namespaced command and exact arguments. Stop this delivery and report the blocked handoff. Do not continue manually. For a fresh Desktop assignment, have the launching coordinator send Task: on the first line and /delivery:build-feature, /delivery:fix-bug or /delivery:review-pr with the exact arguments on the second. If Desktop metadata is missing, use a direct slash command.'}
+    permissionDecisionReason:'Delivery needs a direct slash command or an explicit coordinator Task with the same namespaced command and exact arguments. '+(reason && 'Reason: '+reason+' ')+'Stop this delivery and report the blocked handoff. Do not continue manually. For a fresh Desktop assignment, have the launching coordinator send Task: on the first line and /delivery:build-feature, /delivery:fix-bug or /delivery:review-pr with the exact arguments on the second. If the reason names missing Claude Desktop records, use a direct slash command.'}
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){

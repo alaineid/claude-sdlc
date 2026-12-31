@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
+import {launchPrompt} from './desktop-fixture.mjs'
 import {exampleTask,peerFixture} from './peer-fixture.mjs'
 import {setTimeout as wait} from 'node:timers/promises'
 import {appendFile,mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
@@ -66,7 +67,7 @@ try{
     ANTHROPIC_BASE_URL:'http://127.0.0.1:'+server.address().port,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',
     DISABLE_AUTOUPDATER:'1',HTTPS_PROXY:'http://127.0.0.1:1',HTTP_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1'}
   const aliases=['build-feature','fix-bug','/delivery:build-feature','/fix-bug','delivery:SDLC','Delivery:build-feature','BugFix',' build-feature ']
-  const cases=[['delivery:review-pr','peer'],['delivery:review-pr','authorized'],['delivery:review-pr','changed'],
+  const cases=[...['build-feature','fix-bug','review-pr'].map(kind=>['delivery:'+kind,'wrapped']),['delivery:review-pr','peer'],['delivery:review-pr','authorized'],['delivery:review-pr','changed'],
     ['delivery:build-feature','peer'],['delivery:fix-bug','peer'],['delivery:fix-bug','peer-changed'],
     ['delivery:build-feature','authorized'],['delivery:fix-bug','authorized'],['delivery:build-feature','changed'],
     ['delivery:fix-bug','unrequested'],...aliases.map(s=>[s,'alias'])]
@@ -74,7 +75,7 @@ try{
     const session=randomUUID()
     peer=scenario.startsWith('peer')?{session,kind:skill.slice(9)}:undefined
     const args=peer?'2608':skill==='delivery:review-pr'?'https://github.com/example/repo/pull/42':skill==='delivery:fix-bug'?'--local fix "a | b" and $HOME':'https://dev.azure.com/example/Board%20One/_workitems/edit/7'
-    const prompt=peer?'Wait for the next assignment.':['unrequested','alias'].includes(scenario) ? 'Explain this ticket and its status. '+args :
+    const prompt=scenario==='wrapped'?launchPrompt(skill.slice(9),args):peer?'Wait for the next assignment.':['unrequested','alias'].includes(scenario) ? 'Explain this ticket and its status. '+args :
       'Background (from the session that started this one):\nThe user requested this workflow.\n\n'+
       'Task:\n/'+skill+' '+args+'\n\nDeliver only the scoped ticket.'
     input={skill,args:scenario.endsWith('changed')?args+'1':args}
@@ -87,7 +88,7 @@ try{
     const result=calls[1]?.find(b=>b.type==='tool_result' && b.tool_use_id==='toolu_start')
     assert.ok(result,'Missing Claude Skill hook response')
     const expanded=calls[1].find(b=>b.text?.includes(join(plugin,skill==='delivery:review-pr'?'superpowers/review.md':'workflow.md')))
-    const authorized=scenario==='authorized'||scenario==='peer'
+    const authorized=['authorized','peer','wrapped'].includes(scenario)
     assert.equal(Boolean(result.is_error),!authorized,JSON.stringify(result.content).slice(0,600))
     assert.equal(Boolean(expanded),authorized,'Unexpected workflow expansion for '+skill+' '+scenario)
     if(authorized)assert.ok(expanded.text.includes(input.args),'Skill altered the literal task arguments')
