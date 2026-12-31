@@ -1,4 +1,5 @@
 import {verifyGenerated} from './generated.mjs'
+import {exportPairs} from './export-pairs.mjs'
 import {targetMerge} from './tree.mjs'
 import {approvedNote,reviewNote,checklistBefore,checklistFocus} from './doc-review.mjs'
 import {reviewInputs,targetReview} from './delta-review.mjs'
@@ -76,10 +77,12 @@ const sharedInput=/(^|\/)(?:\.gitmodules|\.gitattributes|package\.json|[^/]*\.lo
 // review and all required checks. Only compare adjacent, explicitly reviewed rounds.
 export function freeze(p,run,forceFull=false,fullMutations=false,reuseTests='') {
   const files=Object.create(null)
-  const candidate=snapshot(p,files)
+  const contents=new Map()
+  const candidate=snapshot(p,files,contents)
   // Refuse an unsupported merge now, before anyone reviews or tests it.
   if(p.git && run.ci)targetMerge(p,run)
   verifyGenerated(p,run,files,candidate)
+  files.exportPairs=exportPairs(contents,run.protectedPaths,run.exportPlan?.paths)
   const basis=hash(JSON.stringify([run.session,run.criteria,run.required,run.domains,candidate.head,candidate.branch]))
   const prior=run.previous
   const same=run.phase==='review' && p.git && run.candidate?.token===candidate.token && run.manifest?.basis===basis
@@ -87,6 +90,7 @@ export function freeze(p,run,forceFull=false,fullMutations=false,reuseTests='') 
   const reused=run.verification?.reusedReviewers?.length
   if(same && !forceFull && !files.manual && !run.manifest.manual &&
      (!reused || (!fullMutations && run.manifest.reviewInputs===reviewInputs(run)))) {
+    run.manifest.exportPairs=files.exportPairs
     stage(run,'review')
     if(fullMutations)run.verification.fullMutations=true
     return {...run.verification,alreadyFrozen:true}

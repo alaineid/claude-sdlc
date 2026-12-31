@@ -114,8 +114,8 @@ for(const kind of ['build-feature','fix-bug']){
     assert.match(call('implement','code').stderr,/gate/i)
     assert.equal(run('handoff').run.work.gateCount,1)
     const search=hook('preflight','Grep',{pattern:'name',glob:'{a,b}/*.{js,ts}'})
-    assert.equal(search.updatedInput,undefined)
-    assert.match(search.permissionDecisionReason,/a\/\*\.js/)
+    assert.deepEqual(search.updatedInput,{pattern:'name',glob:'{a/*.js,a/*.ts,b/*.js,b/*.ts}'})
+    assert.equal(search.permissionDecision,undefined)
     const hint=hook('observe','mcp__Claude_Browser__browser_batch',{},{
       hook_event_name:'PostToolUse',tool_response:'x'.repeat(65000)})
     assert.match(hint.additionalContext,/bounded/i)

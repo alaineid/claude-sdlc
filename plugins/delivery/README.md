@@ -6,6 +6,10 @@ Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `c
 
 ## Delivery 1.11.21
 
+All three commands flatten supported nested search patterns before execution. Reviewers read large patches in consecutive pages and compare changed managed and unmanaged outputs, including XML filenames with a `_managed` suffix. Differences and missing counterparts need review. A match alone cannot establish how a file was produced.
+
+After a verified merge, pending deployment checks stay attached to the original ticket. On an unrelated branch the coordinator can stage, commit and push that branch by name through Claude Code's normal permission checks. The original source, target and standalone PR reviews remain protected.
+
 When `/build-feature` or `/fix-bug` merges the target branch into a linked pull request, both sides may have exported the same generated file. That file needs no new export while it holds exactly the bytes of a clean Git merge and this run verified every earlier commit of the branch. A conflict, a manual edit or generated work from before the run still needs a fresh project export. The merged file is reviewed and tested like any other change.
 
 ## Delivery 1.11.20

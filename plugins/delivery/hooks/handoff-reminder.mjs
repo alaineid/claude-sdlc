@@ -11,6 +11,7 @@ export function handoffReminder(event){
   // A permission decision belongs in the host UI. Never offer a terminal
   // workaround or infer that permission was granted by a previous request.
   const manual=/\b(?:can you|could you|please|you (?:must|need to)|I need you to)\s+(?:copy(?: and paste)?|paste|run|execute)\s+(?:this|the following|that|the|one)\s+(?:command|line|script|snippet)\b/i.test(text) ||
+    /\b(?:push (?:it |this |the branch )?(?:yourself|manually)|(?:you (?:must|need to)|please) push\b.{0,120}\b(?:command|terminal)|(?:next step is yours|your turn).{0,50}\bpush\b)/i.test(text) ||
     /\b(?:terminal (?:panel|window)|separate terminal)\b.{0,95}\b(?:bypass|go(?:ing)? around|work around)\b/i.test(text)
   if(manual && (reviewing(event) || implementing(event) || active(project(event.cwd)).some(r=>r.session===event.session_id)))
     return 'Do not ask for manual execution or a pasted approval. For authorized work submit the exact tool call for Claude’s normal permission check. For a user decision use AskUserQuestion with Allow and Decline. Respect review-only mode, project policy and denials. Never bypass a restriction or retry an unchanged denial. If a required prompt is unavailable, report the blocker.'
@@ -40,6 +41,10 @@ export function handoffReminder(event){
 
   const post=followup(run)
   if(!post?.record || !(positive || negative))return
+  // A refusal to push another branch is not a deployment observation.
+  if(/\b(?:push(?:ing)?|git push)\b/i.test(text) &&
+    !/\b(?:live|smoke|DEV|deploy(?:ment|ed)?|checks?)\b/i.test(text) &&
+    !post.checks.some(c=>text.includes(c.name)))return
   const waiting=post.checks.filter(c=>c.status==='PENDING')
   // A recorded failure plus other untouched scenarios is a valid stopping point.
   if(!positive && post.checks.some(c=>['FAIL','BLOCKED','SKIP'].includes(c.status)) &&

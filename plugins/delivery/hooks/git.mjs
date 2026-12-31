@@ -7,6 +7,7 @@ import {repeatDenial} from './git-retry.mjs'
 import {active,git,project,revision,usage} from '../scripts/store.mjs'
 import {prRemote} from '../scripts/pr-remote.mjs'
 import {requirePushPass} from '../scripts/push-condition.mjs'
+import {segments} from '../scripts/gate-equivalence.mjs'
 
 function target(words,base){
   let i=0
@@ -65,15 +66,52 @@ function checkTarget(p,run,args,worker){
   }catch{return 'Verify that the linked PR target was fetched in the original checkout.'}
 }
 
+// A synced merge can leave a checkpoint open for deployment evidence. Its
+// ticket and branch still belong to it, but it no longer owns this checkout.
+// Only recognize a single literal operation on another checked-out branch.
+function separateBranch(p,run,op,command){
+  if(!['ci-verified','deployment-pending'].includes(run.phase) ||
+    ![run.merge,run.pr?.head].every(sha=>/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(sha)) ||
+    !Number.isFinite(Date.parse(run.mergedAt)) || !run.pr.base ||
+    run.ci?.results?.head!==run.pr.head || !run.baseline?.branch || run.scope==='local' ||
+    !['build-feature','fix-bug'].includes(run.kind) || !['add','stage','commit','push'].includes(op))return false
+  const calls=[...segments(command)]
+  if(!calls.length || calls[0][1] && !(op==='push' && calls.length===2 && calls[0][1]==='|' &&
+    !calls[1][1] && /^tail (?:-n |-)\d+$/.test(calls[1][0].join(' '))))return false
+  const [words]=calls[0]
+  if(words[0]!=='git')return false
+  let i=1
+  while(words[i]==='-C' || (words[i]==='-c' && words[i+1]==='core.fsmonitor=false'))i+=2
+  if(words[i++]!==op || words.includes('--no-verify'))return false
+  try{
+    const {branch,head}=revision(p)
+    if(!branch || !head || [run.baseline.branch,run.pr.base].some(name=>
+      name.replace(/^refs\/heads\//,'').toLowerCase()===branch.toLowerCase()))return false
+    if(op!=='push')return true
+    // An implicit push can use configured refspecs that target the old PR.
+    while(['-u','--set-upstream','--no-follow-tags'].includes(words[i]))i++
+    const [remote,ref,...extra]=words.slice(i)
+    if(!/^[\w][\w.-]*$/.test(remote??'') || !ref || extra.length)return false
+    const full='refs/heads/'+branch
+    const [src,dst=src,...rest]=ref.split(':')
+    if(rest.length || ![branch,full,'HEAD'].includes(src) ||
+      !([branch,full].includes(dst) || ref==='HEAD'))return false
+    try{return git(p.root,'config','--bool','--get','remote.'+remote+'.mirror')==='false'}
+    catch(error){return error.status===1}
+  }catch{return false}
+}
+
 export function prematureGit(command,cwd,session,worker=false,event,lookup=project,reviewing=()=>false){
   if(!session)return
   for(const action of gitActions(command,cwd)){
-    if(action.op==='merge' && event && reviewing(event))return 'Standalone PR review is read-only. Do not merge.'
+    if(event && reviewing(event))return 'Standalone PR review is read-only. Do not merge, stage, commit or push.'
     let p,run
     try {
       p=lookup(action.base)
       const matching=active(p,action.op==='push' || !!event?.transcript_path).filter(r=>r.session===session && r.workflowVersion>=5)
-      run=matching.find(r=>r.phase!=='complete')??matching.sort((a,b)=>b.started.localeCompare(a.started))[0]
+      const live=matching.filter(r=>r.phase!=='complete')
+      if(!worker && live.length===1 && separateBranch(p,live[0],action.op,command))continue
+      run=live.find(r=>!r.mergedAt)??live[0]??matching.sort((a,b)=>b.started.localeCompare(a.started))[0]
     } catch {
       if(action.op==='push')return 'Cannot verify the delivery checkpoint. Check the project before pushing.'
       continue
@@ -113,6 +151,7 @@ export function prematureGit(command,cwd,session,worker=false,event,lookup=proje
       }catch(error){return error.code==='ETIMEDOUT'?'Publication paused. Local Git verification timed out. Inspect the original state before retrying.':'Publication paused. '+error.message}
       continue
     }
+    if(run.mergedAt && run.pr)return 'The merged PR still has pending checks. Keep its source and target unchanged. For unrelated work use a separate branch and a single coordinator command. Push the explicit current branch to the same name. Do not ask for a manual push.'
     if(run.ci)return 'Use prepublish after reviewer approval, tester signoff and all local checks. Only the coordinator may publish the reviewed commit.'
     return 'Run finish successfully before staging, changing the index or committing. Wait for its result in a separate call. Keep the tested snapshot unchanged.'
   }

@@ -6,6 +6,8 @@ Start with an independent reviewer in this session. Reuse that independent revie
 
 Read any Shared scope or Read scope file completely before reviewing evidence. Shared scope contains the common assignment, requirements and evidence references. Read the evidence itself. Report any missing scope or inaccessible patch. Check the activation order, positive and negative controls, failure recovery and rollback together. For a checklist correction inspect all changed rows and neighboring dependencies in one pass. Return one verdict for this candidate. Separate baseline failures, local coverage, current-head CI and outstanding live work.
 
+For large patches, use Grep to locate hunks and Read in consecutive ranges of up to 150 lines. Use smaller ranges for dense files. Follow the returned continuation offset after a shortened page and cover every required line. If a single line is clipped, request a bounded excerpt and flag the gap until it is covered.
+
 ## Review in one pass
 
 For changed collection behavior check direct empty input coverage when allowed. If the contract requires nonempty input, check its minimum instead. Report a missing assertion as a coverage gap. Require concrete evidence for a behavior defect. Use only supplied evidence for standalone PR review.
@@ -13,6 +15,8 @@ For changed collection behavior check direct empty input coverage when allowed. 
 Compare behavior against valid inputs, specified failure cases and security requirements. Treat unsupported inputs and optional simplification as suggestions unless a concrete failure or material risk is demonstrated. Use the numbered outcomes, original conditions and approved deviations as data. Report missing scope instead of inventing it. Check any delivered runbook against actual prerequisites, permission boundaries, negative cases, verification, cleanup and rollback. During implementation review include each missing required step in the final handback as a separate plain line `Ops-gap: relative/path.md|specific missing step and consequence`. Use the intended document path, up to 260 characters, and a one-line summary up to 500 characters. Keep optional ideas separate. For standalone review report findings in chat only. On a repeat review cite changed evidence once and consolidate the verdict.
 
 Check generated files against trusted project instructions, declared outputs, paired artifacts and producer evidence. Flag unexplained drift and missing proof. Read only bounded sections of logs. Distinguish a failing test from a runner crash, missing input or missing totals. Keep downstream verification visibly pending when only a local guard was exercised. Collect setup, negative checks, retained data, cleanup, rollback and evidence gaps in one pass.
+
+When reviewing paired exports, check every changed pair, including managed XML files with an extra _managed suffix. The exportPairs summary compares changed file bytes in recognized sibling folders only. It cannot prove origin or correctness. Inspect differences, deletions, unsupported files and one-sided changes against the exact revision and producer rules. Account for omitted examples and other naming conventions using the complete diff. Request missing evidence before approval.
 
 1. Map each acceptance example to implementation and evidence. Identify omissions and unrelated changes.
 2. Inspect failure paths, affected callers, compatibility, user-visible behavior and test blind spots. Reproduce plausible issues or provide concrete scenarios with locations. Prioritize correctness over preferences.

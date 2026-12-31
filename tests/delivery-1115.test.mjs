@@ -115,7 +115,9 @@ test('read-only review prepares bounded search, validates paths, checks overlapp
   git('config','core.fsmonitor','true')
   const ctx={session_id:'review-session'}
   hook('approval','',{}, {...ctx,hook_event_name:'UserPromptSubmit',prompt:'/review-pr 7'})
-  assert.match(hook('preflight','Glob',{pattern:'{a,b}/*.{ts,tsx}'},ctx).permissionDecisionReason,/a\/\*\.tsx/)
+  const glob=hook('preflight','Glob',{pattern:'{a,b}/*.{ts,tsx}'},ctx)
+  assert.deepEqual(glob.updatedInput,{pattern:'{a/*.ts,a/*.tsx,b/*.ts,b/*.tsx}'})
+  assert.equal(glob.permissionDecision,undefined)
   assert.match(hook('preflight','Bash',{command:'git diff HEAD'},ctx).permissionDecisionReason,/core.fsmonitor=false/)
   assert.equal(hook('preflight','Bash',{command:'git -c core.fsmonitor=false diff HEAD'},ctx).permissionDecision,undefined)
 })

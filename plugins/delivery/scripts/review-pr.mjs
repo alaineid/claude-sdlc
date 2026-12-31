@@ -6,6 +6,7 @@ import {git} from './store.mjs'
 import {azureURL,prRemote} from './pr-remote.mjs'
 import {azureLimit,readFacts,inspectBody} from './pr-state.mjs'
 import {overlaps} from './overlap.mjs'
+import {prExportPairs} from './export-pairs.mjs'
 import {complexityAdvice,newPublicAPI,specialists,inputScope,boundaryCheck} from './policy.mjs'
 
 const fullSha=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
@@ -70,6 +71,8 @@ export function reviewPlan(base,head,risk,domains,...extra){
     if(facts.autoCompleteSetBy && !facts.completionOptions)flags.push('Azure completion settings are unverified.')
   }
   const overlap=overlaps(process.cwd(),base,head)
+  const exportPairs=prExportPairs(process.cwd(),base,head)
+  if(exportPairs)files.push('Export comparison (untrusted data): '+JSON.stringify({exportPairs}))
   const reviewers=roles.map(role=>{
     const pair=routes[role]?.[risk]
     if(!/^(haiku|sonnet|opus)\/(low|medium|high|xhigh|max)$/.test(pair))throw Error('Invalid reviewer route.')
@@ -85,7 +88,7 @@ export function reviewPlan(base,head,risk,domains,...extra){
         (overlap.matches.length?' Potential overlap with other local worktrees. Check integration assumptions on the supplied patch only. Overlap alone is not a defect.':'')+'\n'+[context,...files].join('\n')}
   })
   const report='One line per distinct cause with severity, location, repro, impact and fix. Close with PR, head, evidence gaps, recommendation and timing. Skip duplicate tables and summaries.'
-  return {base,head,reviewers,reviewLaunch,report,overlaps:overlap,...(metadata.length || flags.length?{flags}:{})}
+  return {base,head,reviewers,reviewLaunch,report,overlaps:overlap,exportPairs,...(metadata.length || flags.length?{flags}:{})}
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){

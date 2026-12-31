@@ -261,8 +261,9 @@ async function workPolicy(event){
     }
     const status=bash && !reason && event.permission_mode!=='auto' && sameStatus(tool_input.command,cwd)
     if(!run && status)return {updatedInput:{...tool_input,command:status}}
-    if(!run)return reason || (typeof filter==='string'?filter:filter?
-      'Prepare this single normalized search filter before retrying: '+(tool_name==='Glob'?filter.pattern:filter.glob):fallback)
+    // Standalone review has no implementation checkpoint. Apply the same
+    // bounded native filter conversion without granting tool permissions.
+    if(!run)return reason || (typeof filter==='string'?filter:filter?{updatedInput:filter}:fallback)
     if(bash || run.protectedPaths?.length){
       const {generatedWrite,observeExportStart}=await import('../scripts/generated.mjs')
       const stop=generatedWrite(run,cwd,tool_name,tool_input)
@@ -313,9 +314,9 @@ async function workPolicy(event){
     }
     const decision=await policyForRun(p,run,event,inspection)
     if(!updatedInput || typeof decision==='string' || decision?.permissionDecision)return decision
-    if(event.permission_mode==='auto')return filter?
-      'Prepare this single normalized search filter before retrying: '+(tool_name==='Glob'?filter.pattern:filter.glob):
-      quote
+    // Nested brace groups fail in ripgrep. Let Claude check the equivalent
+    // flat filter in every mode. Shell rewrites still require a fresh call.
+    if(event.permission_mode==='auto' && !filter)return quote
     return {...decision,updatedInput}
   }catch {return fallback}
 }
@@ -436,6 +437,16 @@ async function preflight(event){
   const routes=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url)))
   if(!Object.hasOwn(routes,role.slice(9)))return
   if(tool==='Read' && typeof input.file_path==='string' && missing(cwd,input.file_path))return discover
+  if(tool==='Read' && (role==='delivery:reviewer' || role.endsWith('-reviewer') ||
+     role==='delivery:developer' && /\.(?:patch|diff)$/i.test(input.file_path))){
+    const decision=role==='delivery:developer'?await workPolicy(event):undefined
+    if(typeof decision==='string'||decision?.permissionDecision)return decision
+    const {reviewRead}=await import('./review-read.mjs')
+    const page=reviewRead(cwd,input)
+    if(!page)return decision
+    if(decision?.additionalContext)page.additionalContext+=' '+decision.additionalContext
+    return page
+  }
   if(tool==='Grep'||tool==='Glob')return workPolicy(event)
   if(tool==='SubagentHandback' || tool==='Bash' || ((role==='delivery:developer' || discoveryRoles.includes(role.slice(9))) &&
     tool==='Read'))return workPolicy(event)

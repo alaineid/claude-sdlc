@@ -35,7 +35,7 @@ export function mergeHeads(root) {
 
 // HEAD covers committed content. Hash working bytes too, including new files.
 // No staging, file writes, or project-wide traversal outside a Git checkout.
-export function snapshot(p,manifest) {
+export function snapshot(p,manifest,contents) {
   const rev = revision(p)
   if (!p.git) return {...rev,token:'manual'}
   const run = (...args) => git(p.root,...args)
@@ -61,6 +61,7 @@ export function snapshot(p,manifest) {
     try {stat = lstatSync(path)} catch (e) {if (e.code!=='ENOENT') throw e}
     const content = !stat ? 'deleted' : stat.isSymbolicLink() ? readlinkSync(path) :
       stat.isFile() ? hash(readFileSync(path)) : 'directory'
+    contents?.set(file,!stat || stat.isFile()?content:null)
     const record=JSON.stringify([file,stat?.mode,content])
     digest.update(record)
     if(manifest) {

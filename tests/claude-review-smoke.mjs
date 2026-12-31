@@ -15,11 +15,13 @@ const plugin=fileURLToPath(new URL('../plugins/delivery/',import.meta.url))
 const home=mkdtempSync(join(tmpdir(),'delivery-pr-'))
 const cwd=mkdtempSync(join(home,'repo-'))
 const patch=join(cwd,'sample.diff')
-const diff='--- a/orders.js\n+++ b/orders.js\n@@ -1 +1 @@\n-if (qty > 0) ship()\n+if (qty >= 0) ship()\n'
-const issue='orders.js:1 permits shipping an order of quantity zero'
+const padding=Array.from({length:680},(_,i)=>' // unchanged context for line '+(i+1)+'\n')
+const diff='--- a/orders.js\n+++ b/orders.js\n@@ -1,681 +1,681 @@\n'+padding.join('')+
+  '-if (qty > 0) ship()\n+if (qty >= 0) ship()\n'
+const issue='orders.js:681 permits shipping an order of quantity zero'
 const key='sk-ant-local-only'
 const base='a'.repeat(40), head='b'.repeat(40)
-let scopePath,scopeRead,round=0,received,expanded,delegated,route,assignment,workerTools,kind,context
+let scopePath,scopeRead,round=0,received,expanded,delegated,route,assignment,workerTools,kind,context,continued
 const server=createServer(async(req,res)=>{
   if(req.url.split('?')[0]!=='/v1/messages'||req.headers['x-api-key']!==key)return res.writeHead(404).end()
   const {messages,model,output_config,tools}=await json(req)
@@ -47,7 +49,16 @@ const server=createServer(async(req,res)=>{
       context=body.includes('only positive quantities') && body.includes('approved wording') && body.includes('R1')
       use='Read'
       input={file_path:patch}
+    }else if(!continued){
+      const next=body.match(/Delivery narrowed this Read to (\d+) lines\. After a full page continue at offset=(\d+)/)
+      assert.ok(next && Number(next[2])===Number(next[1])+1, 'Reviewer must see the exact next patch offset')
+      assert.ok(body.includes('unchanged context for line 1') && !body.includes('+if (qty >= 0) ship()'))
+      continued=true
+      use='Read'
+      input={file_path:patch,offset:Number(next[2])}
     }else{
+      const contextLines=Array.from(body.matchAll(/unchanged context for line (\d+)/g),m=>Number(m[1]))
+      assert.deepEqual(contextLines,padding.map((_,i)=>i+1),'Every context line must appear once, in order')
       received=body.includes('+if (qty >= 0) ship()')
       text=received?issue+(kind==='review-pr'?'':'\nOps-gap: README.md|Specify the checkout step'):'Insufficient evidence'
     }
@@ -74,7 +85,7 @@ try{
   for(kind of ['review-pr','build-feature','fix-bug']){
     round=0
     scopePath=undefined
-    scopeRead=received=expanded=delegated=context=false
+    scopeRead=received=expanded=delegated=context=continued=false
     const sid=randomUUID()
     const standalone=kind==='review-pr'
     const snapshot=join(home,'review.json')
@@ -113,14 +124,14 @@ try{
     assert.ok(timing.invocationToStopSeconds>0)
     if(checkpoint)assert.equal(checkpoint().operational[0]?.path,'README.md','Missing operational finding from '+kind)
     assert.ok(context,'Missing '+kind+' numbered review context')
-    assert.ok(delegated && received,'The reviewer must inspect the patch for both verified commits')
+    assert.ok(delegated && continued && received,'The reviewer must inspect the patch for both verified commits')
     assert.ok(!workerTools.some(name=>['Write','Edit','Bash','Agent'].includes(name)))
     assert.match(route[0],/opus/i)
     assert.equal(route[1],standalone?'xhigh':'high')
     assert.ok(stdout.includes(issue),'Missing reviewer finding')
     assert.deepEqual(readdirSync(cwd),['sample.diff'])
     assert.equal(readFileSync(patch,'utf8'),diff)
-    console.log('/'+kind+' passed numbered scope to the read-only reviewer and left the checkout untouched',...route)
+    console.log('/'+kind+' passed numbered scope and two consecutive patch pages to the read-only reviewer and left the checkout untouched',...route)
   }
 }finally{
   server.close()
