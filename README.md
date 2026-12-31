@@ -38,6 +38,10 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.21
+
+When `/build-feature` or `/fix-bug` merges the target branch into a linked pull request, both sides may have exported the same generated file. That file needs no new export while it holds exactly the bytes of a clean Git merge and this run verified every earlier commit of the branch. A conflict, a manual edit or generated work from before the run still needs a fresh project export. The merged file is reviewed and tested like any other change.
+
 ## Delivery 1.11.20
 
 During `/build-feature` and `/fix-bug`, Claude Code handles permissions for worktree `git restore`, `git clean` (including previews), and solution exports. Delivery neither grants permission nor requires a manual terminal step. Staged changes, publication and direct edits to generated files retain their separate checks. `/review-pr` stays read-only.

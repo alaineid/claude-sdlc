@@ -12,7 +12,7 @@ const gate='node --version'
 const session='merge-session'
 
 // A linked PR whose target then changes the guide, code and a generated file.
-function fixture(t,{ours,theirs,kind='fix-bug',local=false}={}){
+function fixture(t,{ours,theirs,exported,core='base',kind='fix-bug',local=false}={}){
   const cwd=mkdtempSync(join(tmpdir(),'delivery merge '))
   t.after(()=>rmSync(cwd,{force:true,recursive:true}))
   const opts={cwd,encoding:'utf8',env:{...process.env,HOME:cwd},stdio:['pipe','pipe','pipe']}
@@ -27,7 +27,7 @@ function fixture(t,{ours,theirs,kind='fix-bug',local=false}={}){
   git('init','-q','-b','main')
   mkdirSync(join(cwd,'outputs'))
   write('CLAUDE.md','**\x60outputs/\x60** is generated. Never edit it by hand.\n')
-  write('outputs/core.xml','base')
+  write('outputs/core.xml',core)
   write('outputs/other.xml','base')
   write('api','before')
   write('guide','start\n')
@@ -59,10 +59,16 @@ function fixture(t,{ours,theirs,kind='fix-bug',local=false}={}){
       last_assistant_message:'DELIVERY '+checkId+' R1='+(local?'PASS':'CI')+' G1=PASS SCOPE=PASS'})
     return [initial && local?'finish':'prepublish',id,token,'reviewer,tester',local?'PASS|api|verified guard':'CI|api|run build']
   }
+  if(exported){
+    const command='npm run export:solution'
+    run('generate',id,command,'outputs/core.xml')
+    write('outputs/core.xml',exported)
+    hook('observe',{hook_event_name:'PostToolUse',tool_name:'Bash',tool_input:{command},tool_response:{exitCode:0}})
+  }
   write('api','changed')
   write('guide','start\nours\n')
   run(...review(true))
-  git('add','api','guide')
+  git('add','api','guide',...(exported?['outputs/core.xml']:[]))
   git('commit','-qm','change')
   const head=git('rev-parse','HEAD')
   const actor='abcd1234-abcd-1234-abcd-123456789abc'
@@ -130,7 +136,7 @@ test('a merge without conflicts and with a generated deletion needs no export he
   assert.equal(run(...review()).phase,'ready-to-publish')
 })
 
-test('generated files that differ from the target or that both sides changed still need an export',t=>{
+test('generated files that differ from the target or that conflict still need an export',t=>{
   const edited=fixture(t)
   edited.resolve()
   edited.write('outputs/core.xml','edited by hand')
@@ -148,6 +154,50 @@ test('generated files that differ from the target or that both sides changed sti
   both.write('outputs/core.xml','exported on main')
   both.run('resolved',both.id,repair,'both sections kept')
   assert.match(both.call('verify',both.id,'none').stderr,/generated export/i)
+})
+
+const list=(...extra)=>['a','b','c','d','e','f',...extra].sort().join('\n')+'\n'
+const joined={core:list(),exported:list('b2'),theirs:({write})=>write('outputs/core.xml',list('e2'))}
+
+test('an export that Git joins with the target without a conflict needs no new export',t=>{
+  const {id,git,run,call,write,resolve,review,bash,head,target}=fixture(t,joined)
+  resolve()
+  assert.equal(git('show',':outputs/core.xml'),list('b2','e2').trim())
+  for(const [name,data] of [['one side dropped',list('e2')],['a line added by hand',list('b2','e2','x')]]){
+    write('outputs/core.xml',data)
+    assert.match(call('verify',id,'none').stderr,/generated export/i,name)
+  }
+  write('outputs/core.xml',list('b2','e2'))
+  // The exception covers this file only.
+  write('outputs/other.xml','edited by hand')
+  assert.match(call('verify',id,'none').stderr,/generated export/i)
+  write('outputs/other.xml','base')
+  assert.equal(run(...review()).phase,'ready-to-publish')
+  assert.equal(bash('git add guide'),'')
+  git('add','guide')
+  assert.equal(bash('git commit -m merge'),'')
+  git('commit','-qm','merge')
+  assert.equal(git('log','-1','--format=%P'),head+' '+target)
+})
+
+test('a verified export that conflicts with the target needs a new export',t=>{
+  const {id,run,call,write,reopen,merge}=fixture(t,{core:'base\n',exported:'exported here\n',
+    theirs:({write})=>write('outputs/core.xml','exported on main\n')})
+  const repair=reopen()
+  assert.equal(merge().status,1)
+  write('guide','start\nours\ntheirs\n')
+  run('resolved',id,repair,'both sections kept')
+  for(const data of ['exported here\nexported on main\n','exported here\n','exported on main\n']){
+    write('outputs/core.xml',data)
+    assert.match(call('verify',id,'none').stderr,/generated export/i,data)
+  }
+})
+
+test('a clean join with generated work from before the run still needs an export',t=>{
+  const {id,git,call,resolve}=fixture(t,{core:list(),ours:({write})=>write('outputs/core.xml',list('b2')),theirs:joined.theirs})
+  resolve()
+  assert.equal(git('show',':outputs/core.xml'),list('b2','e2').trim())
+  assert.match(call('verify',id,'none').stderr,/generated export/i)
 })
 
 test('only the fetched PR target can be merged, as one commit on the linked head',t=>{

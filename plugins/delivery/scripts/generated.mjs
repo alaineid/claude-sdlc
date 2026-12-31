@@ -5,7 +5,7 @@ import {randomBytes} from 'node:crypto'
 import {validTask,nativeTranscript,exportCompletion} from './native-task.mjs'
 import {segments} from './gate-equivalence.mjs'
 import {git,hash,snapshot} from './store.mjs'
-import {fromTarget} from './tree.mjs'
+import {fromTarget,mergedCleanly} from './tree.mjs'
 
 function literal(path){
   return typeof path==='string' && path.length<=512 && /^[\w./ @+{}-]+$/.test(path) &&
@@ -125,7 +125,9 @@ function changed(p,run,files){
   const paths=Object.keys(files.paths).filter(path=>covered(run,path)).sort()
   // The PR target already holds these exact files. They need no export here.
   const merged=fromTarget(p,run,paths)
-  return Object.fromEntries(paths.filter(path=>!merged.has(path)).map(path=>[path,files.paths[path]]))
+  // Both sides exported these, and Git joined the two without a conflict.
+  const joined=mergedCleanly(p,run,paths.filter(path=>!merged.has(path)))
+  return Object.fromEntries(paths.filter(path=>!merged.has(path) && !joined.has(path)).map(path=>[path,files.paths[path]]))
 }
 function current(p,run){
   const files={}

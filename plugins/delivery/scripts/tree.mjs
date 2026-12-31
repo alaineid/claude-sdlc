@@ -99,6 +99,38 @@ export function fromTarget(p,run,paths){
     file(p.root,path,algorithm)===theirs.get(path)))
 }
 
+// The exact bytes of a clean three-way merge, or nothing on a conflict. This
+// reads stored blobs and prints the result. It writes no object or file. An
+// older Git without --object-id fails here, so the file still needs an export.
+function cleanMerge(p,ours,base,theirs){
+  try{
+    return execFileSync('git',['--no-optional-locks','--no-replace-objects','-c','core.fsmonitor=false',
+      'merge-file','-p','--object-id',ours,base,theirs],
+    {cwd:p.root,timeout:remaining(p),env:{...process.env,GIT_NO_LAZY_FETCH:'1'},stdio:['ignore','pipe','pipe'],maxBuffer:64*1024*1024})
+  }catch{return}
+}
+
+// Files that both sides changed and Git merges without a conflict, still
+// holding exactly those merged bytes. Our side counts only when every commit
+// of this branch was made and verified in this run, on top of target history.
+export function mergedCleanly(p,run,paths){
+  let merge
+  try{merge=targetMerge(p,run)}catch{return new Set()}
+  const start=run.baseline?.head
+  if(!merge || !paths.length || !start || !contains(p,merge,start))return new Set()
+  const bases=git(p,'merge-base','--all','HEAD',merge).split('\n')
+  if(bases.length!==1)return new Set()
+  const [base,ours,theirs]=[bases[0],'HEAD',merge].map(commit=>entries(git(p,'ls-tree','-rz','--full-tree',commit)))
+  const algorithm=git(p,'rev-parse','--show-object-format')
+  return new Set(paths.filter(path=>{
+    const sides=[ours,base,theirs].map(tree=>tree.get(path)?.split(' '))
+    if(sides.some(side=>!side || side[0]==='120000' || side[0]!==sides[0]?.[0]))return false
+    const bytes=cleanMerge(p,...sides.map(([,id])=>id))
+    return Boolean(bytes) && file(p.root,path,algorithm)===
+      sides[0][0]+' '+createHash(algorithm).update('blob '+bytes.length+'\0').update(bytes).digest('hex')
+  }))
+}
+
 function digest(files){
   return hash(JSON.stringify([...files.keys()].sort().map(path=>[path,files.get(path)])))
 }
