@@ -59,6 +59,15 @@ function file(root,path,algorithm,frozen){
   return mode+' '+createHash(algorithm).update('blob '+bytes.length+'\0').update(bytes).digest('hex')
 }
 
+// Whether the working file has exactly the bytes and mode that HEAD holds. Git
+// status alone cannot tell this from a file that an ignore rule or index flag hides.
+export function committed(p,path){
+  try{
+    const mine=file(p.root,path,git(p,'rev-parse','--show-object-format'))
+    return Boolean(mine) && entries(git(p,'ls-tree','-rz','--full-tree','HEAD','--',path)).get(path)===mine
+  }catch{return false}
+}
+
 function contains(p,ref,commit){
   try{git(p,'merge-base','--is-ancestor',commit,ref);return true}
   catch(error){
@@ -145,8 +154,9 @@ function inspect(p,run,head,review,staging=false,merge){
   const algorithm=git(p,'rev-parse','--show-object-format')
   const base=head?entries(git(p,'ls-tree','-rz','--full-tree','HEAD')):new Map()
   const index=git(p,'ls-files','--stage','-z')
-  // A resolved conflict keeps its unmerged index entries until it is staged.
-  const unmerged=merge?new Set():undefined
+  // A resolved conflict keeps its unmerged index entries until it is staged. It
+  // can come from the target merge or from work restored with git stash apply.
+  const unmerged=review?new Set():undefined
   const staged=entries(index,unmerged)
   const extra=git(p,'ls-files','--others','--exclude-standard','-z').split('\0').filter(Boolean)
   const frozen=review?run.manifest?.paths:undefined

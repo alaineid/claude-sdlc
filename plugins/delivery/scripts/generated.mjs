@@ -1,11 +1,11 @@
 // Repository rules can restrict work. They never supply commands or permissions.
 import {lstatSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
-import {basename,join,relative,resolve} from 'node:path'
+import {basename,dirname,join,relative,resolve} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {validTask,nativeTranscript,exportCompletion} from './native-task.mjs'
 import {segments} from './gate-equivalence.mjs'
 import {git,hash,snapshot} from './store.mjs'
-import {fromTarget,mergedCleanly} from './tree.mjs'
+import {committed,fromTarget,mergedCleanly} from './tree.mjs'
 
 function literal(path){
   return typeof path==='string' && path.length<=512 && /^[\w./ @+{}-]+$/.test(path) &&
@@ -30,9 +30,27 @@ export function protect(run,paths){
   if(!roots.every(literal))throw Error('Use literal checkout-relative generated paths.')
   run.protectedPaths=[...new Set([...(run.protectedPaths??[]),...roots])]
 }
+// Hand-written source inside a folder whose other content is exported. The user names
+// it in the clone's own Git configuration, which its worktrees share and a checked-out
+// branch cannot set. Without a readable setting everything stays protected.
+const written=new Map()
+function handWritten(root){
+  if(!written.has(root)){
+    let paths=[]
+    try{paths=git(root,'config','--local','--get-all','delivery.handWritten').split('\n').map(s=>s.replace(/\/$/,'')).filter(literal)}
+    catch{ /* Unset, unreadable or not a Git checkout. */ }
+    written.set(root,paths.map(s=>s.toLowerCase()))
+  }
+  return written.get(root)
+}
+// A protected root named at or below a hand-written folder still protects it.
 function covered(run,path){
   const value=path.toLowerCase()
-  return run.protectedPaths?.some(root=>value===root.toLowerCase() || value.startsWith(root.toLowerCase()+'/'))
+  const under=(file,root)=>file===root || file.startsWith(root+'/')
+  const roots=(run.protectedPaths??[]).map(root=>root.toLowerCase()).filter(root=>under(value,root))
+  if(!roots.length)return false
+  const own=handWritten(run.root).filter(root=>under(value,root))
+  return roots.some(root=>!own.some(folder=>under(folder,root) && folder!==root))
 }
 export function solutionExport(command){
   for(const [words] of segments(command)){
@@ -47,6 +65,8 @@ export function generatedWrite(run,cwd,tool,input){
   if(tool==='Read' || tool==='Glob' || tool==='Grep')return
   if(tool==='Bash'){
     const cmd=input.command
+    if(/\bconfig\b(?![^;&|\n]*--get)[^;&|\n]*\bdelivery\.handwritten\b/i.test(cmd))
+      return 'Only the user can exempt a hand-written folder from generated file protection. Report the blocked path.'
     if(/\brun\.mjs["']?\s+generate\s/.test(cmd) && /\|(?!\|)/.test(cmd))
       return 'Run generate alone. A pipe can hide a failed declaration. Check exportPlan.key and the exact path list before starting the producer.'
   }
@@ -152,9 +172,15 @@ export function keepCheckedCommit(run){
   delete run.exportHistory
   delete run.exportPlan
 }
+// The same producer without its final --only options, which limit it to named components.
+// Plain names only, so that a shell can never read an extra option or argument into one.
+function broader(command){
+  return command?.replace(/(?: --only (?:"[\w.@][\w.@/+{}() -]*"|'[\w.@][\w.@/+{}() -]*'|[\w.@][\w.@/+-]*))+$/,'')
+}
 export function planExport(p,run,command,paths){
-  const roots=paths.filter(path=>path?.startsWith('--protect=')).map(path=>path.slice(10))
-  paths=paths.filter(path=>!path?.startsWith('--protect='))
+  const option=(name,list)=>list.filter(path=>path?.startsWith(name)).map(path=>path.slice(name.length))
+  const roots=option('--protect=',paths),removes=[...new Set(option('--removes=',paths))].sort()
+  paths=paths.filter(path=>!path?.startsWith('--protect=') && !path?.startsWith('--removes='))
   const prior=run.exportPlan
   if(prior){
     const state=current(p,run)
@@ -166,34 +192,43 @@ export function planExport(p,run,command,paths){
     if(sealed || pending && !proof || JSON.stringify(state)!==JSON.stringify(prior.before)){
       const effective=folderOutputs(p,run,state)??prior
       const digest=validateProof(p,{...run,exportPlan:effective},state)
-      run.exportHistory=[...(run.exportHistory??[]),{key:prior.key,paths:effective.paths,producer:prior.producer,digest}]
+      run.exportHistory=[...(run.exportHistory??[]),{key:prior.key,paths:effective.paths,...(prior.removes?{removes:prior.removes}:{}),producer:prior.producer,base:prior.base,digest}]
     }
     delete run.exportPlan
   }
+  const declared=[...paths,...removes]
+  const producer=hash(command??''),base=hash(broader(command)??'')
   for(const earlier of run.exportHistory??[]){
-    if(!paths.some(path=>earlier.paths.includes(path)))continue
+    if(!declared.some(path=>earlier.paths.includes(path) || earlier.removes?.includes(path)))continue
     // A reviewed correction may regenerate its own declared set. The prior
-    // receipt and every file outside this plan remain mandatory.
-    if(!run.previous || earlier.producer!==hash(command??'') || !earlier.paths.every(path=>paths.includes(path)))
+    // receipt and every file outside this plan remain mandatory. The same
+    // producer with --only may repeat a part. The rest must stay unchanged.
+    const same=earlier.producer===producer || (earlier.base??earlier.producer)===base
+    const part=producer!==base && earlier.producer!==producer
+    // A file that a later export removed is not part of the set any more.
+    const whole=earlier.paths.every(path=>declared.includes(path) || literal(path) && !lstatSync(join(p.root,path),{throwIfNoEntry:false}))
+    if(!run.previous || !same || !part && !whole)
       throw Error('Overlapping generated outputs. Preserve earlier sets. A reviewed correction needs the same producer and complete set.')
   }
   if(roots.length)protect(run,roots)
-  const uncovered=paths.filter(path=>literal(path) && !covered(run,path))
+  const uncovered=declared.filter(path=>literal(path) && !covered(run,path))
   if(uncovered.length)throw Error('Use protect or --protect=<generated-directory> for generated files before export. Uncovered output: '+uncovered[0])
-  const invalid=paths.find(path=>!literal(path))
+  const invalid=declared.find(path=>!literal(path))
   if(invalid!==undefined)throw Error('Invalid generated path. Use literal checkout-relative filenames with no traversal or wildcard patterns.')
   delete run.exportFailure
   if(!p.git || !command || command.length>2000 || /[;&|<>$\x60\x00-\x1f]/.test(command) ||
-    !/\b(?:export|generate|build|pack|unpack|sync|generatecode|codegen)(?:[._-]|\b)/i.test(command) ||
+    !/\b(?:export|generate|build|pack|unpack|sync|enable-table|generatecode|codegen)(?:[._-]|\b)/i.test(command) ||
     /^(?:\S*\/)?(?:cp|mv|rm|sed|tee|git|install|rsync|touch|echo|printf)\s/.test(command.trim()) ||
-    generatedWrite(run,p.root,'Bash',{command}) || !paths.length ||
+    generatedWrite(run,p.root,'Bash',{command}) || !declared.length ||
     paths.some(path=>!literal(path) || !covered(run,path)))
     throw Error('Declare one literal project generator command and its exact protected output files before export.')
+  const absent=removes.find(path=>paths.includes(path) || !lstatSync(join(p.root,path),{throwIfNoEntry:false})?.isFile())
+  if(absent)throw Error('Name a file with --removes only when it exists now and the export deletes it: '+absent)
   const before=current(p,run)
-  const known=new Set((run.exportHistory??[]).flatMap(plan=>plan.paths))
-  const drift=Object.keys(before).filter(path=>!known.has(path) && !paths.includes(path))
+  const known=new Set((run.exportHistory??[]).flatMap(plan=>[...plan.paths,...(plan.removes??[])]))
+  const drift=Object.keys(before).filter(path=>!known.has(path) && !declared.includes(path))
   if(drift.length)throw Error('Unexpected generated files before export: '+drift.slice(0,5).join(', '))
-  run.exportPlan={key:randomBytes(10).toString('hex'),producer:hash(command),paths:[...new Set(paths)].sort(),before}
+  run.exportPlan={key:randomBytes(10).toString('hex'),producer,base,paths:[...new Set(paths)].sort(),...(removes.length?{removes}:{}),before}
 }
 function receipt(p,run){
   return join(p.dir,run.id+'.export-'+run.exportPlan.key)
@@ -270,21 +305,27 @@ export function observeExport(p,run,event){
   const folders=folderOutputs(p,run,state)
   return seal(p,folders?{...run,exportPlan:folders}:run,state)
 }
-function seal(p,run,result){
-  const plan=run.exportPlan,prior=new Set((run.exportHistory??[]).flatMap(e=>e.paths))
+// A repeated export must declare its whole earlier set. A file that set already proved may come out the same.
+function exportProblem(p,run,result){
+  const plan=run.exportPlan,prior=new Set((run.exportHistory??[]).flatMap(e=>[...e.paths,...(e.removes??[])]))
+  const removes=plan.removes??[],stat=path=>lstatSync(join(p.root,path),{throwIfNoEntry:false})
+  const present=removes.filter(stat)
   const extras=[...new Set([...Object.keys(result),...Object.keys(plan.before)])].filter(path=>
-    !plan.paths.includes(path) && (!prior.has(path) || result[path]!==plan.before[path]))
-  const missing=plan.paths.filter(path=>!result[path] || result[path]===plan.before[path])
-  const problem=extras.length?'Unexpected generated files: '+extras.slice(0,5).join(', '):
-    missing.length?'Missing or unchanged generated files: '+missing.slice(0,5).join(', '):undefined
-  const path=receipt(p,run)
+    !plan.paths.includes(path) && !removes.includes(path) && (!prior.has(path) || result[path]!==plan.before[path]))
+  const missing=plan.paths.filter(path=>!stat(path)?.isFile() || !result[path] && !committed(p,path) || (result[path]===plan.before[path] && !prior.has(path)))
+  return extras.length?'Unexpected generated files: '+extras.slice(0,5).join(', '):
+    missing.length?'Missing or unchanged generated files: '+missing.slice(0,5).join(', '):
+    present.length?'Generated files declared as removed are still there: '+present.slice(0,5).join(', '):undefined
+}
+function seal(p,run,result){
+  const problem=exportProblem(p,run,result),path=receipt(p,run)
   if(!lstatSync(path,{throwIfNoEntry:false}))
     writeFileSync(path,JSON.stringify({problem,digest:hash(JSON.stringify(result))}),{mode:0o600,flag:'wx'})
   return problem?problem+'. Stop and report drift. Never trim the export.':'Verify the full generated diff and paired outputs.'
 }
 function validateProof(p,run,actual){
   const plan=run.exportPlan,file=receipt(p,run),history=run.exportHistory??[]
-  const known=new Set([...history.flatMap(e=>e.paths),...plan.paths])
+  const known=new Set([...history,plan].flatMap(e=>[...e.paths,...(e.removes??[])]))
   const extra=Object.keys(actual).filter(path=>!known.has(path))
   if(extra.length)throw Error('Unexpected generated files: '+extra.slice(0,5).join(', ')+'. Report drift without trimming.')
   for(const prior of history){
@@ -299,14 +340,35 @@ function validateProof(p,run,actual){
       const stat=lstatSync(join(p.root,path),{throwIfNoEntry:false})
       if(!stat?.isFile() || stat.ctimeMs>end+1)throw Error('Missing or changed output after background completion: '+path)
     }
+    // Deleting a file changes its folder. The nearest folder left must not be newer than the export.
+    for(const path of plan.removes??[]){
+      let folder=dirname(join(p.root,path))
+      while(!lstatSync(folder,{throwIfNoEntry:false}))folder=dirname(folder)
+      if(lstatSync(folder).ctimeMs>end+1)throw Error('Folder changed after background completion: '+path)
+    }
     seal(p,run,actual)
   }
   if(lstatSync(file,{throwIfNoEntry:false})?.isFile()){
     const proof=JSON.parse(readFileSync(file,'utf8'))
-    if(proof.problem)throw Error(proof.problem+'. Reconcile and plan a fresh export.')
-    if(proof.digest===hash(JSON.stringify(actual)))return proof.digest
+    const same=proof.digest===hash(JSON.stringify(actual))
+    // Judge a recorded problem again only on the exact files that export left.
+    const problem=proof.problem && (same?exportProblem(p,run,actual):proof.problem)
+    if(problem)throw Error(problem+'. Reconcile and plan a fresh export.')
+    if(same && plan.paths.every(path=>actual[path] || committed(p,path)))return proof.digest
   }
   throw Error('Missing or stale generated export evidence. Stop, reconcile drift and use generate before a fresh project export.')
+}
+// Work already on the fetched main branch was reviewed there, so a branch moved up to it starts from that point.
+// Anything unclear keeps the start of the run: no recorded main branch, or own commits before the run began.
+function committedSince(p,run,head){
+  if(run.ci?.previousPR?.head)return run.ci.previousPR.head
+  const start=run.baseline?.head
+  if(!start || start===head)return start
+  try{
+    const shared=git(p.root,'merge-base',head,'refs/remotes/origin/HEAD')
+    git(p.root,'merge-base','--is-ancestor',start,shared)
+    return shared
+  }catch{return start}
 }
 export function verifyGenerated(p,run,files,candidate){
   keepCheckedCommit(run)
@@ -323,7 +385,7 @@ export function verifyGenerated(p,run,files,candidate){
     try{git(p.root,'merge-base','--is-ancestor',checked,candidate.head)}
     catch{throw Error('The verified export commit is no longer on this branch. Reconcile the reviewed history before verification.')}
   }
-  const base=checked??run.ci?.previousPR?.head??run.baseline?.head
+  const base=checked??committedSince(p,run,candidate.head)
   if(base && base!==candidate.head &&
     git(p.root,'diff','--name-only','--no-renames','-z',base,candidate.head,'--').split('\0').some(path=>covered(run,path)))
     throw Error('Generated files were committed before verification. Check the original export and branch.')

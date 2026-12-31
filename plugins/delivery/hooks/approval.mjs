@@ -55,9 +55,12 @@ function hint(additionalContext,sessionTitle){
 }
 try {
   const event=JSON.parse(readFileSync(0,'utf8'))
-  // Worker notifications are data. They cannot grant decisions, start a new
+  // Worker notifications and the reports of this session's own agents are data.
+  // They cannot grant decisions, ask for checks after a merge, start a new
   // command or clear standalone review restrictions while a task is running.
-  if(typeof event.prompt==='string' && /^\s*<task-notification>\s*<task-id>[^<\r\n]+<\/task-id>/.test(event.prompt)){
+  // Another session's message has its own tag and still goes through intake.
+  if(typeof event.prompt==='string' && (/^\s*<task-notification>\s*<task-id>[^<\r\n]+<\/task-id>/.test(event.prompt) ||
+     /^\s*Another Claude session sent a message:\s*<agent-message from="[^"<>\r\n]+">/.test(event.prompt))){
     continued(event)
     process.exit(0)
   }

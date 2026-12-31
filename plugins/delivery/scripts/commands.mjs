@@ -23,7 +23,7 @@ const syntax={
   add:'<id> <requirement> [--design]',
   baseline:'<id> <failure id or manual> <summary>',
   protect:'<id> <relative paths...>',
-  generate:'<id> <generator command> <output paths...>',
+  generate:'<id> <generator command> <output paths...> [--removes=<path> ...]',
   implement:'<id> <handoff> [literal commands...]',
   gates:'<id> <additional registered commands...>',
   requires:'<id> <G key> <prerequisite files...>',

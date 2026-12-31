@@ -38,6 +38,16 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.23
+
+These changes apply to `/build-feature` and `/fix-bug` unless noted.
+
+- **Hand-written folders.** A protected export directory can contain a folder that people edit by hand. Exempt it once per clone with `git config --local --add delivery.handWritten path/inside/the/export`. All worktrees of the clone share the setting, and a checked-out branch cannot change it. The folder must be below the protected directory. Without the setting everything there stays protected.
+- **Exports.** Declare a file that an export deletes with `--removes=<path>`. A reviewed correction can repeat part of an earlier export with a final `--only <component>` while its other files stay unchanged. A file that an earlier export proved may come out the same.
+- **Background exports.** A completion notice that starts a new turn now counts, and later output no longer hides it. The same text from anyone else is ignored.
+- **Branches and stashes.** Exported files already on the fetched main branch no longer look like the branch's own commits. A resolved conflict from a restored stash can be published once every reviewed file is staged.
+- **Agent reports.** In all three commands, a report from the session's own agents is treated as data. It cannot start a command or add or lift a ticket hold.
+
 ## Delivery 1.11.22
 
 A session that starts another session with `/delivery:build-feature`, `/delivery:fix-bug` or `/delivery:review-pr` no longer needs the user to type the command again. This applies to all three commands.

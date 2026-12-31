@@ -12,7 +12,7 @@ function observe(event){
   if(!session || !cwd || !input)return
   const bash=name==='Bash' && typeof input.command==='string'
   const large=response!=null && Buffer.byteLength(JSON.stringify(response))>24000
-  if(!large && (!bash || (!testInvocation(input.command) && !/\b(?:export|generate|build|pack|unpack|sync|generatecode|codegen)(?:[._-]|\b)|xunit\.console/i.test(input.command))))return
+  if(!large && (!bash || (!testInvocation(input.command) && !/\b(?:export|generate|build|pack|unpack|sync|enable-table|generatecode|codegen)(?:[._-]|\b)|xunit\.console/i.test(input.command))))return
   const p=project(cwd)
   const standalone=reviewing(event)
   const run=standalone?undefined:active(p).find(r=>r.session===session)

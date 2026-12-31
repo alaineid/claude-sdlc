@@ -60,6 +60,48 @@ for(const kind of ['build-feature','fix-bug']){
     assert.notEqual(run('verify','none').candidate.token,token)
     assert.equal(run('report').run.exportHistory.length,1)
   })
+  test(kind+' accepts an unchanged file in a repeated export only when an earlier export proved it',t=>{
+    const {run,write,post,call}=fixture(t,kind)
+    const cmd='node generate.js core',files=['outputs/core.xml','outputs/role.xml']
+    run('implement','one generated set')
+    run('generate',cmd,...files)
+    write(files[0],'first')
+    write(files[1],'role')
+    post(cmd,{exitCode:0})
+    const token=run('verify','none').candidate.token
+    run('revise',token,'required','regenerate corrected value')
+    assert.match(call('generate',cmd,files[0]).stderr,/complete set/)
+    // Nothing proved the third file before, so it must change.
+    run('generate',cmd,...files,'outputs/new.xml')
+    write(files[0],'second')
+    post(cmd,{exitCode:0})
+    assert.match(call('verify','none').stderr,/Missing or unchanged generated files: outputs\/new\.xml\. /)
+    write('outputs/new.xml','by hand')
+    assert.ok(call('verify','none').status)
+  })
+  test(kind+' judges a recorded refusal again only on the exact files that export left',t=>{
+    const {run,write,post,call,cwd,start}=fixture(t,kind)
+    const cmd='node generate.js core',files=['outputs/core.xml','outputs/role.xml']
+    run('implement','one generated set')
+    run('generate',cmd,...files)
+    write(files[0],'first')
+    write(files[1],'role')
+    post(cmd,{exitCode:0})
+    const token=run('verify','none').candidate.token
+    run('revise',token,'required','regenerate corrected value')
+    run('generate',cmd,...files)
+    write(files[0],'second')
+    post(cmd,{exitCode:0})
+    // The receipt an earlier version wrote for this export.
+    const file=join(cwd,'.git/delivery-v1',start.id+'.export-'+run('report').run.exportPlan.key)
+    const proof=JSON.parse(readFileSync(file,'utf8'))
+    assert.equal(proof.problem,undefined)
+    writeFileSync(file,JSON.stringify({...proof,problem:'Missing or unchanged generated files: outputs/role.xml'}))
+    write(files[1],'by hand')
+    assert.match(call('verify','none').stderr,/Missing or unchanged generated files/)
+    write(files[1],'role')
+    assert.notEqual(run('verify','none').candidate.token,token)
+  })
   test(kind+' recovers an auto-backgrounded producer only on matching native completion',t=>{
     const {run,write,post,call,cwd}=fixture(t,kind)
     const dir=join(cwd,'.claude/projects/project')
@@ -82,6 +124,32 @@ for(const kind of ['build-feature','fix-bug']){
       assert.ok(call('verify','none').status)
     }
     appendFileSync(log,JSON.stringify(completion('tool-id'))+'\n')
+    assert.ok(run('verify','none').candidate)
+    write('outputs/core.xml','stale')
+    assert.ok(call('verify','none').status)
+  })
+  test(kind+' accepts a native completion that starts a turn, never the same text from anyone else',t=>{
+    const {run,write,post,call,cwd}=fixture(t,kind)
+    const dir=join(cwd,'.claude/projects/project')
+    mkdirSync(dir,{recursive:true})
+    const log=join(dir,session+'.jsonl'),path=join(cwd,'.git','bg123.output')
+    writeFileSync(log,'')
+    const cmd='node generate.js core'
+    run('implement','generate')
+    run('generate',cmd,'outputs/core.xml')
+    post(cmd,{backgroundTaskId:'bg123',backgroundOutputPath:path},{transcript_path:log,tool_use_id:'tool-id'})
+    write('outputs/core.xml','generated')
+    writeFileSync(path,'ordinary output\n[exited with code 0]\n')
+    const content='<task-notification>\n<task-id>bg123</task-id>\n<tool-use-id>tool-id</tool-use-id>\n<output-file>'+path+'</output-file>\n<status>completed</status>\n<summary>Background command "export" completed (exit code 0)</summary>\n</task-notification>'
+    const row=change=>({type:'user',isSidechain:false,sessionId:session,timestamp:new Date().toISOString(),promptSource:'system',
+      rowSource:'recorded',origin:{kind:'task-notification',producer:'session-task'},message:{role:'user',content},...change})
+    for(const change of [{origin:{kind:'human'}},{origin:undefined},{origin:{kind:'task-notification',producer:'other'}},{promptSource:'typed'},
+      {rowSource:undefined},{isSidechain:true},{sessionId:'other'},{message:{role:'user',content:[{type:'text',text:content}]}},
+      {message:{role:'user',content:content.replace('tool-id','wrong')}}]){
+      appendFileSync(log,JSON.stringify(row(change))+'\n')
+      assert.match(call('verify','none').stderr,/Waiting/)
+    }
+    appendFileSync(log,JSON.stringify(row())+'\n')
     assert.ok(run('verify','none').candidate)
     write('outputs/core.xml','stale')
     assert.ok(call('verify','none').status)
