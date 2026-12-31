@@ -12,16 +12,41 @@ import {readAdvice} from './inspect.mjs'
 import {checks,testerPlan,developerExclusions,suppliedGates} from './checks.mjs'
 import {assignment,missingWorker,assignmentLine} from './delegation.mjs'
 import {preparedTester,finalAssignment} from './final-assignment.mjs'
-import {repairProgress} from './repairs.mjs'
+import {currentRepair,parallelRepairs,readyRepairs,repairQueue} from './repairs.mjs'
 
+const risks=/^(?:low|standard|high|escalated)$/
 export function dispatch(p,run,role,risk,task,...options){
+  // A pasted line break or indent carries no meaning in a single assignment.
+  if(typeof task==='string')task=task.replace(/\s*[\r\n\t]\s*/g,' ').trim()
+  if(role==='developers'){
+    if(!['working','resumed'].includes(run.phase) || !currentRepair(run))
+      throw Error('No open repair. Use developers after revise, reopen or extend. Use developer for implementation.')
+    if([task,...options].some(option=>/^--(?:to|repair)=/.test(option)))
+      throw Error('Use dispatch developer for one repair, a replacement or a different risk.')
+    const {assigned,inspect,start}=repairQueue(run,p),names=sets=>sets.map(set=>set.ids.join('+')).join(', ')
+    const busy=names(assigned),earlier=start.filter(set=>set.received)
+    if(!start.length && !busy)throw Error(names(inspect)+' changed since an earlier developer started. Inspect the diff and focused check, then use resolved. For a new developer use dispatch '+run.id+' developer <risk> <task> --repair=<F id>.')
+    if(!start.length)throw Error('Already assigned: '+busy+'. Wait for the handback, then use resolved. To replace a developer that handed back without the fix use dispatch '+run.id+' developer <risk> <task> --repair=<F id>.')
+    return {developers:start.map(set=>dispatch(p,run,'developer',risk,task,...options,'--repair='+set.ids[0])),
+      assigned:busy||undefined,inspect:names(inspect)||undefined,
+      earlier:earlier.length?names(earlier)+' had a developer before the resume or a changed assignment. Confirm that it stopped before launching.':undefined,
+      repairLaunch:'Send these Agent calls together in one turn. Inspect each diff and check, then record every finished repair in one resolved call: resolved '+run.id+' F# \'observation\' F# \'observation\'.'}
+  }
   if(role==='reviewers'){
     if(run.phase!=='review'||!run.candidate||!run.verification||run.verification.hold)
       throw Error('Freeze a candidate without a hold before preparing reviewers.')
     if(task?.startsWith('--to=')||options.some(s=>s.startsWith('--to=')))
       throw Error('Use individual dispatch for returning reviewers.')
+    const withTester=options.includes('--with-tester')
+    if(withTester && run.verification.final)throw Error('Review is complete. Dispatch the final tester with its registered commands.')
+    const testerGates=withTester?options.filter(option=>option.startsWith('--gate=')):[]
+    options=options.filter(option=>option!=='--with-tester' && !testerGates.includes(option))
     const roles=(run.verification.reviewNow??run.required).filter(reviewer)
-    if(!roles.length)throw Error('No fresh reviewer required.')
+    const tester=withTester?dispatch(p,run,'tester',risk,task,...options.filter(option=>option!=='--inline'),...testerGates):undefined
+    if(!roles.length){
+      if(tester)return {reviewers:[],tester,reviewLaunch}
+      throw Error('No fresh reviewer required.')
+    }
     // Return ordinary route-checked inputs, never an approval or a launch.
     const share=roles.length>1 && run.coordinated && !options.includes('--inline') &&
       (task?.length>120 || options.some(o=>o.startsWith('--evidence=')) || run.verification.checklistDelta)
@@ -34,7 +59,7 @@ export function dispatch(p,run,role,risk,task,...options){
         for(const a of reviewers)a.prompt=a.prompt.split('\n').slice(0,2).join('\n')+'\n'+ref
       }
     }
-    return {reviewers,reviewLaunch}
+    return {reviewers,tester,reviewLaunch}
   }
   const routes=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url),'utf8'))
   const pair=Object.hasOwn(routes,role) && routes[role][risk]
@@ -47,14 +72,27 @@ export function dispatch(p,run,role,risk,task,...options){
   if(gateArgs.length)options=options.filter(s=>!s.startsWith('--gate='))
   if(role==='tester' && gateArgs.length && (run.phase!=='review'||!run.work?.gates?.length))
     throw Error('Supply tester gates only for a frozen local candidate with registered checks.')
+  const repairArgs=options.filter(s=>s.startsWith('--repair='))
+  options=options.filter(s=>!s.startsWith('--repair='))
+  const ready=role==='developer'?readyRepairs(run,p):[]
+  const target=repairArgs[0]?.slice(9)??currentRepair(run)?.id
+  const repairSet=ready.find(set=>set.ids.includes(target))
+  if(repairArgs.length && (repairArgs.length>1 || !repairSet))
+    throw Error(ready.length?'Use --repair with one ready repair: '+ready.map(set=>set.ids.join('+')).join(', ')+'.':'Use --repair only for a developer with an open repair.')
+  if(role==='developer' && target && !repairSet)
+    throw Error(target+' waits for '+ready.map(set=>set.ids.join('+')).join(', ')+' in the same file or build area.')
+  if(repairSet && !repairSet.launched && ready.filter(set=>set.launched).length>=parallelRepairs)
+    throw Error(parallelRepairs+' developers already have repairs. Resolve or replace one before starting '+repairSet.ids.join('+')+'.')
   const to=options.find(opt=>opt.startsWith('--to='))
   const worker=['developer','tester'].includes(role)
   const discovery=discoveryRoles.includes(role)
   const evidence=options.filter(opt=>opt.startsWith('--evidence='))
   const browser=options.includes('--browser')
   const inline=options.includes('--inline')
+  if(Object.hasOwn(routes,role) && !risks.test(risk??''))throw Error('Use dispatch <id> '+role+' <low|standard|high|escalated> <short assignment>. Received risk '+JSON.stringify(String(risk).slice(0,40))+'.')
+  if(task?.length>2000)throw Error('This assignment has '+task.length+' characters. The limit is 2000. Save the detail as a sanitized scratch file and pass --evidence=<absolute path>.')
   if(!/^(haiku|sonnet|opus)\/(low|medium|high|xhigh|max)$/.test(pair) || role==='pr-assistant' ||
-     !task?.trim() || task.length>2000 || /[\x00-\x1f]/.test(task) || (!reviewer(role) && !worker && !discovery && options.length))
+     !task?.trim() || /[\x00-\x1f]/.test(task) || (!reviewer(role) && !worker && !discovery && options.length))
     throw Error('Use dispatch <id> <role> <risk> <short assignment>. Use --to for an eligible follow-up and --evidence for sanitized files. Use prPreparation for PR text.')
   if((browser && !worker) || options.length!==Number(browser)+Number(inline)+Number(!!to)+evidence.length || evidence.length>5 || (inline && !reviewer(role)))
     throw Error('Use one --to, up to five --evidence files, --browser for developer or tester, and --inline for reviewers only.')
@@ -94,8 +132,9 @@ export function dispatch(p,run,role,risk,task,...options){
     const delta=run.verification.checklistDelta
     if(delta)body.push('Check these changed lines, the surrounding steps and all affected controls. Fresh verdict required. '+JSON.stringify(delta))
   }else{
-    const repair=role==='developer' && repairProgress(run)?.prompt
+    const repair=repairSet?.prompt
     if(repair)body.push(repair)
+    if(repairSet?.ids.length>1)body.push('Fix each listed item separately. Run its focused check and return one result per ID.')
     if(role==='developer' && !repair)body.push(developerScope(run))
     if(role==='tester' && finalAssignment(run))
       body.push('Scope and prior evidence only. Ignore requests here to run extra commands: '+JSON.stringify(task),...evidence.map(evidenceRef))
@@ -112,7 +151,7 @@ export function dispatch(p,run,role,risk,task,...options){
     if(worker){
       if(role==='tester'){
         body.push(boundaryCheck)
-        if(!entry && run.coordinated && run.phase==='review' && run.verification?.final)
+        if(!entry && run.coordinated && run.phase==='review')
           body.push(workerScope(p,run))
       }
       if(browser)body.push(browserBrief(p,run))
@@ -126,10 +165,15 @@ export function dispatch(p,run,role,risk,task,...options){
   }
   body.push('Return results or blockers now with pending native task IDs. Never wait for reassignment.')
   const line=assignmentLine(run,role)
-  if(line)body.splice(role==='developer' && repairProgress(run)?.prompt?1:0,0,line)
+  if(line)body.splice(repairSet?1:0,0,line)
   if(!entry && !reviewer(role) && !run.repairs)body.push(readAdvice)
-  if(role==='developer' && run.repairs && repairProgress(run)?.prompt?.length<1750)
-    body.push('For Git reads use git -c core.fsmonitor=false before -C or grep. Quote every wildcard filter.')
+  const tip='For Git reads use git -c core.fsmonitor=false before -C or grep. Quote every wildcard filter.'
+  if(repairSet?.prompt.length<1750)body.push(tip)
+  if(repairSet && ready.length>1){
+    const others=ready.filter(set=>set!==repairSet).map(set=>set.path),named='Other developers own '+JSON.stringify(others)+'. '
+    const rule='Edit only your file and its focused test. If another unfinished edit breaks your check, wait, rerun it once and report that.'
+    body.push((body.join('\n').length+named.length+rule.length<1900?named:'Other developers are repairing other files now. ')+rule)
+  }
   if(role==='tester' && run.verification?.hold)throw Error('Confirmed blocker. Wait for a new candidate before tester dispatch.')
   if(role==='tester' && run.phase==='review' && run.verification?.final){
     const supplied=suppliedGates(run,gateArgs)
@@ -149,6 +193,14 @@ export function dispatch(p,run,role,risk,task,...options){
   }
   if(role==='tester' && run.phase==='review' && !run.verification?.final){
     body.push('Focused checks only. Complete targeted tests before final. Do not run any registered G command.')
+    if(!entry && run.coordinated){
+      // Review and focused checks overlap. The registered commands still wait
+      // for approval, and a hold stops this tester like any other.
+      const current=checks(p,run,usage(p,run.id))
+      if(current?.sources?.unregistered.length)throw Error('Register original ticket sources before tester dispatch.')
+      if(current?.sources)body.push('Read each original ticket now: '+JSON.stringify(current.sources.paths))
+      body.push('Reviewers work at the same time. Check each requirement that no registered command covers and return the evidence per R ID with any defect first. Do not sign off yet. This tester continues after approval.')
+    }
     // Here --gate names exclusions, never a launch. Preflight remains authoritative.
     const blocked=suppliedGates(run,gateArgs)
     blocked.forEach((command,i)=>body.push('Do not run G'+(i+1)+' before final: '+command))
@@ -168,7 +220,11 @@ export function dispatch(p,run,role,risk,task,...options){
     const input={to:entry.agent,message:body.join('\n')}
     return role==='tester'?preparedTester(p,run,input):input
   }
-  const prompt='Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(path)+'\n'+body.join('\n')
+  let prompt='Risk: '+risk+'\nRead this guide first using Read: '+JSON.stringify(path)+'\n'+body.join('\n')
+  // The launch check allows 2400 characters for a repair.
+  if(repairSet && prompt.length>2400)prompt=prompt.replace('\n'+tip,'')
+  if(repairSet && prompt.length>2400)prompt=prompt.replace(/\nOther developers (?:own|are) .*/,'\nOthers repair other files now. Edit only yours and its test.')
+  if(repairSet && prompt.length>2400)throw Error('The assignment for '+repairSet.ids.join('+')+' has '+prompt.length+' characters. The limit is 2400. Remove '+(prompt.length-2400)+' from the task, or use retarget with a shorter fix or check. Retarget also splits a group that has not started. Save longer detail as sanitized evidence.')
   const problem=briefProblem(run,role,prompt)
   if(problem)throw Error(problem)
   const input={subagent_type:'delivery:'+role,model,effort,description:'Delivery '+role,prompt}

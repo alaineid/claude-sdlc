@@ -34,6 +34,9 @@ export function environment(session){
     'if [ -f '+marker+' ] && IFS= read -r _delivery_root < '+marker+'; then',
     '  case "$PWD/" in',
     '    "$_delivery_root/"*)',
+    // Match other shells: pass an unmatched pattern on as text. A search filter
+    // such as --include=*.ts then works with or without quotes.
+    '      if [ -n "${ZSH_VERSION:-}" ]; then setopt no_nomatch; fi',
     '      case "${GIT_CONFIG_COUNT:-0}" in',
     '        *[!0-9]*|0?*|?????*) ;;',
     '        *)',
@@ -50,11 +53,24 @@ export function environment(session){
   ].join('\n')
 }
 
+// True only when this session loaded the environment above and a shell has
+// already run it inside this checkout. Otherwise callers keep their own checks.
+export function shellReady(session,cwd){
+  if(!session||typeof cwd!=='string')return false
+  try{
+    const dir=sessionDir(session),file=name=>lstatSync(join(dir,name))
+    if(![file('active'),file('globs'),file('shells')].every(stat=>stat.isFile()) || !file('shells').size || file('active').size>4096)return false
+    const root=readFileSync(join(dir,'active'),'utf8').replace(/\n$/,'')
+    return isAbsolute(root) && (cwd+'/').startsWith(root+'/')
+  }catch{return false}
+}
+
 export function install(event,file=process.env.CLAUDE_ENV_FILE){
   if(event.hook_event_name!=='SessionStart'||!event.session_id||!file||!isAbsolute(file))return
   mkdirSync(sessionDir(event.session_id),{mode:0o700,recursive:true})
   appendFileSync(file,environment(event.session_id),{
     flag:constants.O_WRONLY|constants.O_APPEND|constants.O_CREAT|constants.O_NOFOLLOW,mode:0o600})
+  try{writeFileSync(join(sessionDir(event.session_id),'globs'),'',{mode:0o600,flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{install(JSON.parse(readFileSync(0,'utf8')))}

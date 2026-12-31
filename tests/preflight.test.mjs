@@ -29,11 +29,16 @@ function check(input, role='delivery:developer') {
 
 test('all three shell agents catch guessed paths before a partial search',()=>{
   for(const role of ['diagnostician','developer','tester']){
-    for(const cmd of ['grep -rnE "x|y" "a file.cs" missing.cs -l',
+    for(const cmd of ['grep -rnE "x|y" missing.cs -l',
        'grep -n "x\\|y" -A8 "'+cwd+'/missing.cs"', 'rg -n -e foo -e bar file.ts missing',
        'ls -la missing', 'cat "missing file"']){
       assert.match(check(cmd,'delivery:'+role)??'',/Glob/,cmd)
     }
+    // With another valid path the search runs and names the one it could not read.
+    const event={cwd,agent_type:'delivery:'+role,tool_name:'Bash',tool_input:{command:'grep -rnE "x|y" "a file.cs" missing.cs -l'}}
+    const {hookSpecificOutput:result}=JSON.parse(execFileSync(process.execPath,[join(root,'hooks/preflight.mjs')],{input:JSON.stringify(event),encoding:'utf8'}))
+    assert.equal(result.permissionDecision,undefined)
+    assert.match(result.additionalContext,/\["missing\.cs"\].*Do not read that as no match/)
   }
 })
 test('lookaround and missing paths get actionable native search guidance',()=>{

@@ -93,7 +93,7 @@ for(const kind of ['build-feature','fix-bug']){
       'Trace the flow.\n- Which paths fail?\n- What should deploy?','Question: find source\nQuestion: list releases'])
       assert.match(launch(prompt)?.permissionDecisionReason??'',/one question/i)
     assert.equal(launch('Why does it fail?\nInputs:\n- src/app.js\n- src/view.js\nCheck src/*?.ts'),undefined)
-    const message='details '.repeat(251)
+    const message='details '.repeat(301)
     assert.equal(hook('SubagentHandback',{message},role)?.permissionDecision,'deny')
     assert.equal(hook('SubagentHandback',{message:'cause and path'},role),undefined)
     assert.equal(hook('SubagentHandback',{message},'tester'),undefined)

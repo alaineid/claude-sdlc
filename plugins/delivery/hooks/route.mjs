@@ -7,7 +7,7 @@ import {briefProblem} from './discovery.mjs'
 import { specialists } from '../scripts/policy.mjs'
 import {canPrepare} from '../scripts/pr-assistant.mjs'
 import { active,project,sessionRun,usage } from '../scripts/store.mjs'
-import { repairProgress } from '../scripts/repairs.mjs'
+import { parallelRepairs,readyRepairs,recordLaunch,repairProgress } from '../scripts/repairs.mjs'
 import { gateId,equivalentGate } from '../scripts/checks.mjs'
 import { ready } from '../scripts/lifecycle.mjs'
 import { sourceStatus } from '../scripts/tester-source.mjs'
@@ -95,7 +95,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
         }
       }
       if(entry?.role==='developer' && (run.repairs || run.previous || run.phase==='review'))
-        return deny('This developer already handed back. Resolve open questions separately. After revise, dispatch one fresh delivery:developer with the current repair.prompt.')
+        return deny('This developer already handed back. Resolve open questions separately. After revise, dispatch a fresh delivery:developer for each ready repair.')
     } catch { /* No matching completed worker. */ }
     return
   }
@@ -148,7 +148,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
   // Only enforce a recorded gate for this session and checkout. A missing
   // checkpoint (including --plan) must not affect unrelated work.
   if (cwd && session_id) {
-    let run,p
+    let run,p,repairs
     try { p=project(cwd);run = active(p).find(r => r.session === session_id) }
     catch { return { additionalContext: 'Checkpoint unavailable. Verify ticket start evidence in-session before working.' } }
     if(!run && pendingFollowup({session_id},p))return deny('Start a new checkpoint before dispatching follow-up workers.')
@@ -165,7 +165,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
       if(role==='developer' && run.workflowVersion>=4 && run.phase==='review')
         return deny('This candidate is frozen. Confirm the finding and use revise before dispatching a developer.')
       if(role==='developer' && run.workflowVersion>=4 && (run.repairs || run.previous)){
-        const repair=repairProgress(run)
+        const repair=repairProgress(run,p)
         const body=input.prompt.split(/\r?\n/).slice(2)
         if(!repair?.current){
           // A criterion added after the last repair still needs its own developer.
@@ -174,10 +174,19 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
           if(body.some(line=>/^\s*Repair:/i.test(line)))
             return deny('Every repair is resolved. Assign only the added scope, without a repair line.')
         }else{
-          if(repair.blocked)return deny(repair.blocked)
-          const count=repair.batch?.length??1
-          if(body.slice(0,count).join('\n')!==repair.prompt || body.slice(count).some(line=>/^\s*Repair:/i.test(line)) || input.prompt.length>2400)
-            return deny('Assign only '+repair.current.id+'. Copy repair.prompt exactly starting on line 3, then give its scope, evidence and focused test. Keep the entire prompt within 2400 characters. Resolve open questions separately.')
+          const sets=readyRepairs(run,p)
+          const set=sets.find(({ids,prompt})=>body.slice(0,ids.length).join('\n')===prompt)
+          if(repair.blocked && (!set || set.ids.includes(repair.current.id)))return deny(repair.blocked)
+          const extra=set && body.slice(set.ids.length).some(line=>/^\s*Repair:/i.test(line))
+          if(!set || extra || input.prompt.length>2400)
+            return deny('Assign only '+sets.map(({ids})=>ids.join('+')).join(' or ')+'. '+
+              (!set?'Copy the prompt from dispatch exactly starting on line 3, then give its scope, evidence and focused test.':
+                extra?'Give each developer one assignment. Send the others in separate Agent calls.':
+                  'This prompt has '+input.prompt.length+' characters. Shorten the text after the repair lines.')+
+              ' Keep the entire prompt within 2400 characters. Resolve open questions separately.')
+          if(!set.launched && sets.filter(other=>other.launched).length>=parallelRepairs)
+            return deny(parallelRepairs+' developers already have repairs. Resolve or replace one before starting '+set.ids.join('+')+'.')
+          repairs=set.tasks
         }
       }
       if(role==='developer' && run.workflowVersion>=5 && run.work?.gates?.length){
@@ -200,6 +209,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
       if(stale)return deny(stale)
       const problem=briefProblem(run,role,input.prompt)
       if(problem)return deny(problem)
+      if(repairs)try{recordLaunch(p,run,repairs)}catch{ /* The current repair stays assignable without a receipt. */ }
     }
   }
   const updated=completeEffort?{updatedInput:{...input,effort}}:undefined

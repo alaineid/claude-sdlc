@@ -5,7 +5,7 @@ import {githubCLI} from './github.mjs'
 import {execFileSync} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
-import {git,load,project,save,usage} from './store.mjs'
+import {git,load,project,save,usage,hold} from './store.mjs'
 import {prHandoff,recordCI} from './ci.mjs'
 import {followup} from './followup.mjs'
 
@@ -158,6 +158,10 @@ export function azureEvidence(run,observed,fetch=read){
 // Refuse concurrent changes to a checkpoint, including a different session,
 // a changed PR or a later repair. A pending result never signs the tester.
 export function reconcileObservation(p,initial,observed){
+  const release=hold(p,initial.id)
+  try{return reconcile(p,initial,observed)}finally{release()}
+}
+function reconcile(p,initial,observed){
   const run=load(p,initial.id)
   match(run.session===initial.session && run.phase==='ci-pending' && run.updated===initial.updated &&
     run.pr?.head===observed.head && run.pr.url===observed.url && run.pr.base===observed.base)
@@ -175,11 +179,13 @@ export function reconcileObservation(p,initial,observed){
   return {phase:run.phase,...handoff,observed,postMerge:followup(run)}
 }
 
-export async function watchCI(check,pause=wait){
-  for(let i=0;i<=30;i++){
-    if(i)await pause(120000)
+// Look every 30 seconds for up to an hour. The reconcile mode after a finished
+// build passes its own shorter pause and keeps its original 30 looks.
+export async function watchCI(check,pause=wait,looks=120){
+  for(let i=0;i<=looks;i++){
+    if(i)await pause(30000)
     const result=check()
-    if(result.status!=='PENDING'||result.policyLookup||i===30)return result
+    if(result.status!=='PENDING'||result.policyLookup||i===looks)return result
   }
 }
 
@@ -197,7 +203,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
       match(run.pr?.head===head && (!reconcile || run.session===initial.session && run.updated===initial.updated))
       return observeCI(run,kind,url,git(p.root,'remote','get-url','origin'))
     }
-    const result=reconcile?await watchCI(check,()=>wait(15000)):mode?check():await watchCI(check)
+    const result=reconcile?await watchCI(check,()=>wait(15000),30):mode?check():await watchCI(check)
     const details=mode==='--evidence' && result.status==='PASS' && initial.pr.host==='azure'
     console.log(JSON.stringify(reconcile?reconcileObservation(p,initial,result):details?azureEvidence(initial,result):result))
   } catch {console.error('CI could not be verified. Keep CI pending and check the saved run, account and current PR.');process.exitCode=1}

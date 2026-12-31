@@ -161,12 +161,13 @@ function inspect(op,...args){
     return value??{pattern:args[0]}
   }
   const [path,term,...patterns]=args
-  const filters=patterns.flatMap(value=>{
+  const filters=patterns.filter(value=>value!=='*').flatMap(value=>{
     const extensions=/^\*\.\{([\w-]{1,24}(?:,[\w-]{1,24}){1,7})\}$/.exec(value)
     return extensions?extensions[1].split(',').map(ext=>'*.'+ext):[value]
   })
+  if(op==='search' && term==='')throw Error('Supply the text to find. To list files use Glob or inspect.mjs files <literal text>.')
   if(op!=='search' || !git || !safe(root,path) || !term || term.length>400 || /[\x00-\x1f]/.test(term) ||
-    filters.length>30 || filters.some(f=>!(/^(?:\*[\w.*?-]{1,80}|[\w][\w.-]{0,127})$/).test(f)))throw Error('Use search <existing relative path> <literal text> [quoted file filters]. Check paths first. Pass separate "*.js" "*.ts" filters without braces.')
+    filters.length>30 || filters.some(f=>!(/^[\w*.][\w.*?-]{0,127}$/).test(f)))throw Error('Use search <existing relative path> <literal text> [quoted file filters]. Check paths first. Pass separate "*.js" "*.ts" filters without braces.')
   const dir=relative(root,resolve(root,path))
   if(filters.length && /[?*\[\]]/.test(dir))throw Error('Use a literal directory without glob characters for filtered searches.')
   const specs=filters.length?filters.map(f=>':(glob)'+(dir?dir+'/':'')+'**/'+f):[':(literal)'+(dir||'.')]

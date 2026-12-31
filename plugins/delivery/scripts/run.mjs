@@ -17,7 +17,7 @@ import {applyTicketTargets} from '../hooks/source.mjs'
 import {liveKeys,missingSources,pendingReceipts,recordAcceptance,recordReceipt,requireLive,requireReceipts,requireSources} from './acceptance.mjs'
 import {holdPush,requirePushPass} from './push-condition.mjs'
 import {handoff} from './handoff.mjs'
-import {active,load,project,revision,save,snapshot,hash,usage} from './store.mjs'
+import {active,load,project,revision,save,snapshot,hash,usage,hold} from './store.mjs'
 import {prPreparation,renderPublication,requireLength,postCIText} from './pr-assistant.mjs'
 import {prepareFile} from './pr-file.mjs'
 import {readFacts,refresh,completion} from './pr-state.mjs'
@@ -25,7 +25,7 @@ import {prRemote} from './pr-remote.mjs'
 import {sessionTitle} from './session-title.mjs'
 import {timing} from './timing.mjs'
 import {classify,plan,complexityAdvice,followupAdvice} from './policy.mjs'
-import {planRepairs,resolveBatch,extendRepair,repairProgress,currentRepair,updateRepair,checkRepairEvidence} from './repairs.mjs'
+import {planRepairs,resolveRepairs,extendRepair,repairProgress,repairStep,currentRepair,updateRepair,checkRepairEvidence} from './repairs.mjs'
 import {recordSource} from './tester-source.mjs'
 import {checkReview,freeze,invalidate,progress,revise,stage} from './rounds.mjs'
 import {decisionQuestion} from './decision.mjs'
@@ -52,6 +52,31 @@ function syncDescription(p,run,facts){
   return result
 }
 
+// Prepare the next Agent inputs in the same call that records a step. The
+// step is validated and saved first. A failed preparation never undoes it.
+const following={revise:'developers',reopen:'developers',extend:'developers',resolved:'developers',retarget:'developers',verify:'reviewers',final:'tester'}
+const followTask={developers:'Make the listed repair, run its focused check and return the diff summary and result.',
+  reviewers:'Review the frozen candidate against every requirement and changed path.',
+  tester:'Run the pending registered commands on the approved candidate and sign off each requirement.'}
+function takeNext(op,rest){
+  const marker=rest.findIndex(value=>/^--next=/.test(value))
+  if(marker<0 || !Object.hasOwn(following,op))return
+  const risk=rest[marker].slice(7),options=rest.splice(marker).slice(1)
+  requireValue(/^(?:low|standard|high|escalated)$/.test(risk),'Use --next=low, standard, high or escalated after the other arguments.')
+  const task=options.filter(value=>value.startsWith('--task=')).map(value=>value.slice(7))
+  requireValue(task.length<=1 && options.every(value=>/^--(?:task|evidence|gate|to)=./.test(value) || value==='--with-tester'),
+    'After --next use only --task, --evidence, --gate, --to or --with-tester.')
+  return {risk,task:task[0]??followTask[following[op]],options:options.filter(value=>!value.startsWith('--task='))}
+}
+function prepareNext(p,run,op,plan,next,gates){
+  if(!plan)return
+  const role=following[op]
+  if(role==='developers'?!/^dispatch-(?:one|ready)-repairs?$/.test(next??''):run.phase!=='review' || run.verification?.hold)return
+  try{
+    return dispatch(p,run,role,plan.risk,plan.task,...plan.options,...gates.map(command=>'--gate='+command))
+  }catch(error){return {problem:error.message+' The '+op+' step is saved. Prepare this dispatch separately.'}}
+}
+
 function main([op,...args]) {
   if(['--help','-h','help'].includes(op))return help(args[0])
   if(args.length===1&&args[0]==='--help')return help(op)
@@ -62,7 +87,8 @@ function main([op,...args]) {
     const runs=active(p)
     if(op==='resume') {
       requireValue(!pendingFollowup({session_id:session},p),'Use start for a new follow-up, never resume a prior run.')
-      const choices=runs.filter(r=>r.kind===kind && (!arg||r.id===arg))
+      if(arg)hold(p,arg)
+      const choices=active(p).filter(r=>r.kind===kind && (!arg||r.id===arg))
       if(choices.length!==1) return {resume:false,reason:choices.length?'Choose run id':'No matching incomplete run',
         choices:choices.map(({id,goal,updated})=>({id,goal,updated}))}
       const run=choices[0]
@@ -73,6 +99,8 @@ function main([op,...args]) {
       if(preserved && run.suiteCapture && run.verification?.final)
         retainPassed(p,run,usage(p,run.id))
       run.session=session
+      // Developers launched before now may be gone. Their finished edits still count.
+      if(run.repairs)run.repairEpoch=randomBytes(6).toString('hex')
       applyTicketTargets(run)
       if(run.workflowVersion>=5)run.workflowVersion=Math.max(7,run.workflowVersion)
       if(preserved){
@@ -122,7 +150,9 @@ function main([op,...args]) {
       beforeImplement:'Finish any required, permitted baseline checks before implement. Registered gates belong to the independent tester after final.'}
   }
   const [id,arg,...rest]=args
+  if(!['report','dispatch'].includes(op))hold(p,id)
   const run=load(p,id)
+  const upcoming=takeNext(op,rest)
   if(op==='ticket-recovery'){
     requireValue(rest.length===1 && /^--session=[\w-]{8,128}$/.test(rest[0]),help(op).usage)
     return ticketRecovery(p,run,arg,rest[0].slice(10))
@@ -164,7 +194,7 @@ function main([op,...args]) {
     if(run.publicationFlow && run.pr && !run.mergedAt)
       summary.prDescription=run.publicationText?.head===run.pr.head && run.publicationText.confirmed && !run.publicationText.needsSync?'verified':'pending pr-sync'
     const tester=checks(p,run,agents)
-    return {run:summary,ticketHold:ticketHold(run),ciAdvice:ciAdvice(run),commandTiming:timing(run.session),deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run),progress:progress(run),agents,checks:tester}
+    return {run:summary,ticketHold:ticketHold(run),ciAdvice:ciAdvice(run),commandTiming:timing(run.session),deploymentPlan:livePlan(run,tester),workers:workers(run.session),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),repair:repairProgress(run,p),progress:progress(run),agents,checks:tester}
   }
   if(['sync','postcheck','postresult','monitor'].includes(op)){
     let response
@@ -371,7 +401,7 @@ function main([op,...args]) {
   }else if(op==='reopen'){
     requireValue(!run.mergedAt,'A verified merge cannot be reopened. Track a new correction separately.')
     reopen(run,text(arg,2000),rest.map(s=>text(s,700)))
-    next=rest.length?'dispatch-one-repair':'reverify-after-change'
+    next=rest.length?repairStep(run,p):'reverify-after-change'
   }else if(op==='stage') {
     if(inPublication(run)){
       const current={'ready-to-publish':'publication','ci-pending':'waiting-ci','deployment-pending':pending(run).length?'waiting-environment':'review','ci-verified':pending(run).length?'waiting-environment':'review','ci-failed':'review'}[run.phase]
@@ -488,21 +518,22 @@ function main([op,...args]) {
       const outstanding=operational(run,usage(p,id)).filter(gap=>!run.repairs?.some(task=>task.path===gap.path))
       if(outstanding.length)throw Error('Consolidate operational findings into this revision or record their disposition first: '+outstanding.map(g=>g.id).join(', '))
       revise(run,note,approved,reason)
-      if(currentRepair(run))next='dispatch-one-repair'
+      if(currentRepair(run))next=repairStep(run,p)
     }
   } else if(op==='extend'){
-    requireValue(!rest.length,'Supply one path|line or symbol|fix|focused check')
-    extendRepair(run,text(arg,700))
-    next='dispatch-one-repair'
+    requireValue(rest.length<8,'Supply up to eight path|line or symbol|fix|focused check items')
+    for(const value of [arg,...rest])extendRepair(run,text(value,700))
+    next=repairStep(run,p)
   } else if(op==='resolved'||op==='retarget'){
-    if(op==='resolved' && currentRepair(run)?.group){
-      resolveBatch(run,arg,rest.map(value=>text(value,700)))
+    if(op==='retarget'){
+      requireValue(rest.length===1,'Supply one repair ID and its corrected assignment')
+      updateRepair(run,arg,text(rest[0],700),true,undefined,p)
     }else{
-      requireValue(rest.length===1 || (op==='resolved' && rest.length===2 && /^--from-pr=[0-9a-f]{40}$/.test(rest[1])),
-        'Supply the current repair ID and one evidence summary or corrected assignment')
-      updateRepair(run,arg,text(rest[0],700),op==='retarget',rest[1])
+      requireValue(rest.length && (!rest.some(value=>value.startsWith('--from-pr=')) || rest.length===2 && /^--from-pr=[0-9a-f]{40}$/.test(rest[1])),
+        'Supply each repair ID with one evidence summary: resolved <id> F# <observation> [F# <observation> ...]')
+      resolveRepairs(run,p,[arg,...rest].map(value=>text(value,700)))
     }
-    next=currentRepair(run)?'dispatch-one-repair':'refreeze-and-review'
+    next=repairStep(run,p)
   } else if(op==='add') {
     requireValue(!rest.length || (rest.length===1 && rest[0]==='--design'),'Use add <id> <requirement> [--design]')
     run.criteria.push(text(arg))
@@ -531,6 +562,8 @@ function main([op,...args]) {
       run.repairHistory??=[]
       run.repairHistory.push(...run.repairs)
       delete run.repairs
+      delete run.repairPlan
+      delete run.repairEpoch
     }
     // If files drifted while held, a new token may be needed to record repairs.
     // Keep the hold on that replacement candidate too.
@@ -610,9 +643,10 @@ function main([op,...args]) {
   const previousBudget=before?.reassess && current.stage!==before.stage?before:undefined
   const update={id,phase:run.phase,candidate:run.candidate,progress:current,previousBudget}
   if(op==='stage')return update
+  const launch=prepareNext(p,run,op,upcoming,next,op==='final'?rest.slice(1):[])
   // Avoid re-reading tester logs and repeating the full contract for small updates.
   if(run.coordinated && ['note','coverage','resolved','extend','retarget'].includes(op))
-    return {...update,next,coverage:op==='coverage'?coverage(run):undefined,repair:repairProgress(run)}
+    return {...update,next,coverage:op==='coverage'?coverage(run):undefined,repair:repairProgress(run,p),launch}
   const agents=usage(p,id)
   const gateOwner=['implement','gates'].includes(op) && run.work?.gates.length
     ? 'Independent tester only after final. No coordinator or developer baseline launches of registered commands. Use the tester result for the final comparison.'
@@ -631,7 +665,7 @@ function main([op,...args]) {
     overlaps(p.root,run.baseline.head,run.candidate?.head,Object.keys(run.manifest?.paths??{}).concat(op==='verify'?[]:originalPaths)):undefined
   return {id,phase:run.phase,next,followupAdvice:op==='implement'?followupAdvice:undefined,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,exportReview:run.exportReview,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
     missingSources:op==='acceptance'?missingSources(run):undefined,
-    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,decision:approval?decisionQuestion(run,approval):undefined,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
+    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,decision:approval?decisionQuestion(run,approval):undefined,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,launch,repair:repairProgress(run,p),progress:current,previousBudget,verification,checks:tester,
     pushConditions:run.pushConditions,followUps:run.followUps,gateCount:run.work?.gates.length,candidate:run.candidate,required:run.required,criteria:run.criteria,agents:run.workflowVersion>=6 && op!=='finish'?undefined:agents}
 }
 try {console.log(JSON.stringify(main(process.argv.slice(2))))}

@@ -8,7 +8,7 @@ Read next and prRefresh from the recording command or handoff. For verify-pr-des
 
 Use the user's authorized host integration and repository conventions. Prefer the repository's prescribed PR build watcher or native completion notification. Use one watcher per PR head. Never launch a build, rerun CI, change settings, request reviews or merge through this helper. Respect any restriction on hosted CI.
 
-For observation alone on a linked, ready PR in ci-pending with no other watcher, first verify the origin, authorized account and exact build names. Launch `node "<plugin>/scripts/ci-watch.mjs" <build-feature|fix-bug> <id> '<linked-PR-URL>'` once from the checkout using Bash with run_in_background. This form reads the saved run and host about every two minutes for up to an hour. Only the helper may repeat these lookups. Use the completion notification and record verified results with ci-result.
+For observation alone on a linked, ready PR in ci-pending with no other watcher, first verify the origin, authorized account and exact build names. Launch `node "<plugin>/scripts/ci-watch.mjs" <build-feature|fix-bug> <id> '<linked-PR-URL>'` once from the checkout using Bash with run_in_background. This form reads the saved run and host about every 30 seconds for up to an hour. Only the helper may repeat these lookups. Use the completion notification and record verified results with ci-result.
 
 - GitHub uses the authorized account wrapper from publication.md. Each name must match exactly one check or status context on the current PR head.
 - Azure Repos uses the PR's build policy evaluations. Name the build definitions. Each must report success on the current synthetic PR merge commit for the same source head, and the policy must be approved.

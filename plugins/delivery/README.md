@@ -4,6 +4,16 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.12.0
+
+This release makes deliveries faster without removing a review, test or approval. It applies to `/build-feature` and `/fix-bug`. Runs already in progress continue.
+
+- **Review fixes in parallel.** Up to three fixes in one file go to one developer, and up to four developers work on separate files at once. Overlapping fixes stay in order. Files compiled together in one top-level folder take turns. Every fix still needs an edit made after its launch and its own observation, and the combined result is reviewed again. Finished fixes survive a resume.
+- **Fewer coordinator steps.** `verify`, `final`, `revise`, `reopen`, `extend`, `resolved` and `retarget` accept `--next=<risk>` and return the next agents to launch. `resolved` can record several finished fixes in one call. `extend` accepts up to eight corrections. Commands that change the same delivery take turns, so overlapping calls no longer lose a result.
+- **Earlier tester.** `--with-tester` starts the tester alongside the reviewers for source reading and quick checks. Full suites still wait for approval, and the same tester continues.
+- **Fewer refused calls.** Testers can collect evidence with a wider set of explicit read-only commands. A search with one missing path runs and names it. A refused path shows where the file is tracked. In zsh an unquoted `--include=*.ts` works. Handbacks may run to 300 words. In a plain command, text inside a Python program or a Git message is no longer mistaken for a shell command. Registered checks, unrelated commits and anything that writes or starts a configured program are refused.
+- **Quicker CI results.** The built-in CI watcher looks every 30 seconds instead of every two minutes, for up to an hour. The merge watcher is unchanged.
+
 ## Delivery 1.11.24
 
 - **Clickable decisions.** Clicking **Allow** on a deferral, a push before CI or an empty first commit is now recorded in the Claude Desktop app. The app leaves the empty `annotations` field out of the answer, and Delivery refused every such answer. A missing field now counts as empty. Notes, previews, extra fields and changed questions are still refused, and only the user's own click counts. This applies to `/build-feature` and `/fix-bug`.

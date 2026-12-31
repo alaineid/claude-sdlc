@@ -8,13 +8,15 @@ import {discoveryRoles} from '../scripts/policy.mjs'
 import {commandProblem,fetchProblem,monitorProblem,sameStatus} from './commands.mjs'
 import {project} from '../scripts/store.mjs'
 import {publicationProblem} from './publication.mjs'
-import {scopeShell} from './shell.mjs'
+import {scopeShell,shellReady} from './shell.mjs'
+import {similarPaths} from './similar.mjs'
 import {segments} from '../scripts/gate-equivalence.mjs'
 import {implementing,reviewing,pendingFollowup} from './invocation.mjs'
 import {capacityRead,evidenceRead,finalGitRead,supportRead,inspectionRead} from './evidence.mjs'
 
 const azureCreate='Check for a matching PR first. For creation use az repos pr create with explicit organization, project, repository, source and target, and --draft false. Read back the PR before any retry.'
 const discover='An input path is missing. Use Glob first. If Glob is unavailable use inspect.mjs paths from the worktree root or a scoped directory listing. Use Grep or Read on the discovered paths. Check all intended inputs before drawing conclusions.'
+const outputFilter=/(?: +2>\/dev\/null)?(?: +\| +(?:(?:head|tail)(?: +(?:-n +|-)\d{1,4})?|cut +-c *\d*-\d+|wc +-l|sort(?: +-[urn]+)?|uniq(?: +-c)?))*$/
 const quote='Quote the complete filter value, for example --include="*.ts". If this role lacks Grep, use inspect.mjs search with a quoted filter. Check paths with inspect.mjs paths first.'
 
 function missing(cwd,path,link=false) {
@@ -26,8 +28,15 @@ function missing(cwd,path,link=false) {
   return false
 }
 
+// Name what is absent and where the same path exists in this checkout, so the
+// next call can be the right one. Runs only for a call that is refused.
+const absent=(cwd,paths)=>{
+  const near=paths.length===1?similarPaths(cwd,paths[0]):[]
+  return discover+' Missing: '+JSON.stringify(paths.slice(0,8))+'.'+(near.length?' Tracked here: '+JSON.stringify(near)+'.':'')
+}
+
 function search(input,cwd) {
-  if(typeof input.path==='string' && missing(cwd,input.path))return discover
+  if(typeof input.path==='string' && missing(cwd,input.path))return absent(cwd,[input.path])
   if(typeof input.pattern!=='string')return
   // Ignore escaped punctuation and character classes. Leave complex patterns to Grep.
   const p=input.pattern.replace(/\\[^\n]|\[[^\]\n]*\]/g,m=>m==='\\n'?'\n':' ')
@@ -53,7 +62,7 @@ function shell(command,cwd,inspection) {
     return 'Use ci-watch.mjs with --evidence for the current PR policy build and its published test runs. See ci.md. Do not infer the build from queue order.'
   if(!/^\s*(?:grep|rg|ls|cat|node|sed|cp|npm)\s/.test(command))return
   const words=[]
-  const token=/\s+|'([^']*)'|"([^"$\x60]*)"|[^\s'"\\$\x60;&|<>()#]+/y
+  const token=/\s+|'([^']*)'|"((?:[^"\\$\x60]|\\[^\n])*)"|[^\s'"\\$\x60;&|<>()#]+/y
   let i=0, word='', started=false, unsafe=false, filter=false
   while(i<command.length){
     const part=token.exec(command)
@@ -66,14 +75,15 @@ function shell(command,cwd,inspection) {
     }
     started=true
     if(part[1]!==undefined)word+=part[1]
-    else if(part[2]!==undefined) {
-      if(/\\[\\"]/.test(part[2]))return
-      word+=part[2]
-    } else {
+    // Inside double quotes the shell removes a backslash only before these.
+    else if(part[2]!==undefined)word+=part[2].replace(/\\(["\\$\x60])/g,'$1')
+    else {
       word+=part[0]
       if(/[*?[\]{}]/.test(part[0])){
-        if(/^--(?:test-name-pattern|include|exclude|glob)=/.test(word))filter=true
-        unsafe=true
+        const attached=/^--(?:test-name-pattern|include|exclude|glob)=/.test(word)
+        // The prepared shell passes an unmatched attached filter on literally.
+        if(!attached || !inspection?.globs)unsafe=true
+        if(attached && !inspection?.globs)filter=true
       }
       if(word.startsWith('~'))unsafe=true
     }
@@ -99,12 +109,9 @@ function shell(command,cwd,inspection) {
     if(tool==='ls' && (args[0]==='-lT' && args[1] && !/^\d+$/.test(args[1]) ||
         args[0]==='-l' && args[1]==='-D' && args[2]?.includes('%')))
       return 'Use inspect.mjs stat <relative paths> for checkout timestamps or plain ls -l on confirmed paths. Timestamp flags differ between GNU and BSD tools.'
-    for(const arg of args){
-      if(arg==='-' || /^-[alhnd]+$/.test(arg))continue
-      if(arg.startsWith('-'))return
-      if(missing(cwd,arg,tool==='ls'))return discover
-    }
-    return
+    const paths=args.filter(arg=>arg!=='-' && !/^-[alhnd]+$/.test(arg))
+    if(paths.some(arg=>arg.startsWith('-')))return
+    return gone(paths,paths.filter(arg=>missing(cwd,arg,tool==='ls')))
   }
   if(tool!=='grep'&&tool!=='rg')return
   if(tool==='grep' && args.some(arg=>/^-\w*E\w*$/.test(arg)||arg==='--extended-regexp') &&
@@ -123,15 +130,44 @@ function shell(command,cwd,inspection) {
     return
   }
   if(!expression)positional.shift()
-  for(const path of positional){
-    if(inspection?.quoting){
+  if(inspection?.quoting){
+    for(const path of positional){
       if(!path || path.startsWith('~'))return discover
       try {statSync(isAbsolute(path)?path:join(cwd,path))} catch {return discover}
-      continue
     }
-    if(missing(cwd,path))return expression?discover+' With -e, mark every expression with its own -e.':discover
+  }else{
+    const lost=positional.filter(path=>missing(cwd,path))
+    // Beside -e an unmarked word may be a second pattern, not a path.
+    if(expression && lost.length)return absent(cwd,lost)+' With -e, mark every expression with its own -e.'
+    const problem=gone(positional,lost)
+    if(problem)return problem
   }
   if(inspection && positional.length && !positional.includes('-'))inspection.search=true
+
+  // The tool still reads every path that exists. Refuse only when none does.
+  // Otherwise name the absent ones, even if the command hides its own errors.
+  function gone(paths,lost){
+    if(!lost.length)return
+    if(lost.length===paths.length || !inspection)return absent(cwd,lost)
+    inspection.absent=lost
+  }
+}
+
+// Local evidence for a tester. Each form is an explicit read-only allowlist,
+// optionally followed by a filter that only shortens the output.
+async function registered(run,command,cwd){
+  const {gateId,equivalentGate}=await import('../scripts/checks.mjs')
+  return !!run.work?.gates?.includes(gateId(command,run.root,cwd)) || equivalentGate(run,command,cwd)!==-1
+}
+// Returns true, a specific reason to refuse, or false for anything else. A
+// registered check is never a plain read, whatever filter follows it.
+async function readOnly(run,command,cwd,inspection){
+  const plain=command.replace(outputFilter,''),probe={globs:inspection.globs}
+  if(await registered(run,command,cwd) || await registered(run,plain,cwd))return false
+  const reason=shell(plain,cwd,probe)
+  if(reason)return reason
+  inspection.absent??=probe.absent
+  return !!probe.search || inspectionRead(plain) || finalGitRead(run,plain) || supportRead(plain)
 }
 
 // Narrow fallback for the shell's unquoted --include=*.ext mistake.
@@ -212,13 +248,20 @@ function reviewCleanup(command){
 }
 
 async function workPolicy(event){
+  const inspection={globs:event.tool_name==='Bash' && shellReady(event.session_id,event.cwd)}
+  const decision=await decide(event,inspection)
+  if(!inspection.absent || typeof decision==='string' || decision?.permissionDecision==='deny')return decision
+  return {...decision,additionalContext:[decision?.additionalContext,'These inputs do not exist, so this result covers only the others: '+
+    JSON.stringify(inspection.absent.slice(0,8))+'. Do not read that as no match.'].filter(Boolean).join(' ')}
+}
+
+async function decide(event,inspection){
   const {cwd,session_id,agent_type:role,tool_name,tool_input}=event
-  const inspection={}
   const bash=tool_name==='Bash'
   const native=tool_name==='Glob'||tool_name==='Grep'
   let filter=native?nativeFilter(tool_name,tool_input):undefined
   const reason=bash?shell(tool_input.command,cwd,inspection):
-    tool_name==='Grep'?search(tool_input,cwd):tool_name==='Glob' && missing(cwd,tool_input.path)?discover:undefined
+    tool_name==='Grep'?search(tool_input,cwd):tool_name==='Glob' && missing(cwd,tool_input.path)?absent(cwd,[tool_input.path]):undefined
   if(role && reason && reason!==quote)return reason
   const fallback=role?(reason || (filter?'Use one simple glob per search outside an active checkpoint.':undefined)):undefined
   if(!session_id || (bash && typeof tool_input.command!=='string'))return fallback
@@ -256,7 +299,11 @@ async function workPolicy(event){
     }
     if(bash)scopeShell(session_id,p.root)
     if(bash){
-      const problem=fetchProblem(tool_input.command) || monitorProblem(tool_input.command,cwd) || commandProblem(tool_input.command,cwd,shell)
+      const problem=fetchProblem(tool_input.command) || monitorProblem(tool_input.command,cwd) || commandProblem(tool_input.command,cwd,(text,dir)=>{
+        const probe={globs:inspection.globs},found=shell(text,dir,probe)
+        inspection.absent??=probe.absent
+        return found
+      })
       if(problem)return problem
     }
     const status=bash && !reason && event.permission_mode!=='auto' && sameStatus(tool_input.command,cwd)
@@ -345,8 +392,11 @@ async function policyForRun(p,run,event,inspection){
     if(run.workflowVersion>=3 && tester){
       if(run.verification?.hold)return 'Confirmed blocker on this candidate. Start no further checks. Return the evidence collected so far to the coordinator.'
       if(['ci-verified','deployment-pending'].includes(run.phase)){
-        if(evidenceRead(run,command))return
-        return 'Only read the verified PR and recorded build IDs with the matching host CLI, git -c core.fsmonitor=false status --short or git -c core.fsmonitor=false show --stat HEAD. Use Read for local evidence. Return missing evidence to the coordinator. No scripts or compound commands.'
+        // A registered check stays closed here, even one that only reads.
+        const evidence=await readOnly(run,command,cwd,inspection)
+        if(evidence===true || evidence===false && evidenceRead(run,command) && !await registered(run,command,cwd))return
+        if(evidence)return evidence
+        return 'Only read the verified PR and recorded build IDs with the matching host CLI, or local evidence with one plain git status, diff, show, log or grep command. Use git -c core.fsmonitor=false. Return missing evidence to the coordinator. No scripts, tests or compound commands.'
       }
       if(run.phase!=='review')return 'Wait for the coordinator to freeze a new candidate before testing.'
     }
@@ -376,13 +426,14 @@ async function policyForRun(p,run,event,inspection){
       if(index===-1 && tester && run.workflowVersion>=5 && run.verification.final){
         // A validated literal file search is evidence collection. Check exact
         // gates and equivalent commands first. Shell expressions still need review.
-        if(inspection.search || inspectionRead(command) || finalGitRead(run,command) || capacityRead(run,command))return
+        if(capacityRead(run,command))return
+        const evidence=await readOnly(run,command,cwd,inspection)
+        if(evidence)return evidence===true?undefined:evidence
         const {testInvocation,liveTarget}=await import('../scripts/test-policy.mjs')
         if(testInvocation(command) && !liveTarget(run,event))
           return 'Only registered final tests may run now. Never relabel a test as Support: or repeat focused runs. Return any gap to the coordinator.'
-        // Support calls are for setup and collecting results, never substitutes for a gate.
-        if(!/^Support:\s+\S/.test(event.tool_input.description??'') || !supportRead(command))
-          return 'This command does not match a registered final check. Use the exact G command or report the gap for rebind. Use Read for evidence. Support: cannot authorize scripts or a retry.'
+        // The description never authorizes anything. Only the command counts.
+        return 'This command does not match a registered final check. Use the exact G command or report the gap for rebind. Collect evidence with one plain grep, ls, cat or read-only git command, or with Read. In git name HEAD or a commit ID, put paths after --, and add --no-ext-diff --no-textconv to a patch if a converter is configured. Support: cannot authorize scripts or a retry.'
       }
     }
     if(tester && run.workflowVersion>=3 && !run.verification.final && !run.verification.fullMutations && broadCheck(command))
@@ -436,7 +487,7 @@ async function preflight(event){
   if(typeof role!=='string'||!role.startsWith('delivery:'))return
   const routes=JSON.parse(readFileSync(new URL('../routes.json',import.meta.url)))
   if(!Object.hasOwn(routes,role.slice(9)))return
-  if(tool==='Read' && typeof input.file_path==='string' && missing(cwd,input.file_path))return discover
+  if(tool==='Read' && typeof input.file_path==='string' && missing(cwd,input.file_path))return absent(cwd,[input.file_path])
   if(tool==='Read' && (role==='delivery:reviewer' || role.endsWith('-reviewer') ||
      role==='delivery:developer' && /\.(?:patch|diff)$/i.test(input.file_path))){
     const decision=role==='delivery:developer'?await workPolicy(event):undefined

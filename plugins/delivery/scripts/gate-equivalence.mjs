@@ -85,6 +85,14 @@ function invocation(words,cwd){
       if(bin==='python'||bin==='python3'){bin='pytest';args=args.slice(2)}
       else args=['-m','pytest',...pytest(args.slice(2))]
     }
+  }else if(tool==='git'){
+    // These settings never change what a read reports.
+    for(;;){
+      if(['--no-pager','--no-optional-locks'].includes(args[0]))args=args.slice(1)
+      else if(args[0]==='-c' && args[1]==='core.fsmonitor=false')args=args.slice(2)
+      else if(args[0]==='-C' && args[1]){cwd=resolve(cwd,args[1]);args=args.slice(2)}
+      else break
+    }
   }else if(tool==='node' && args.includes('--test'))
     args=reports(args,/^--no-warnings$/,/^--test-reporter(?:-destination)?$/)
   else if(tool==='dotnet' && ['test','vstest','build'].includes(args[0]))

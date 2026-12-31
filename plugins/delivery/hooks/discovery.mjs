@@ -24,7 +24,8 @@ export function briefProblem(run,role,text){
 export function handbackProblem(run,type,text){
   if(!discovering(run) || !type?.startsWith('delivery:') || !discoveryRoles.includes(type.slice(9)) ||
     typeof text!=='string')return
-  if(text.length>2400 || (text.match(/\S+/g)?.length??0)>250)
+  // Allow a small overrun. Writing the same report again costs more than it saves.
+  if(text.length>2400 || (text.match(/\S+/g)?.length??0)>300)
     return 'Condense the existing evidence to 250 words and 2400 characters total, including references. Keep the decision or cause, locations, check result, risks and one gap. Do not investigate again or omit a blocker.'
 }
 

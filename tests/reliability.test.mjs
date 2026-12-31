@@ -63,7 +63,7 @@ for(const kind of ['build-feature','fix-bug']){
     assert.equal(probe('rg -n "abc" file.cs'),'')
     for(const command of ['grep x file.cs && npm test','grep x . > data','npm test','grep x $(npm test)','grep --pre=cmd x file.cs','rg --pre foo x file.cs'])
       assert.ok(probe(command),command)
-    assert.match(probe('grep -rn "x" file.cs missing.cs'),/Glob/)
+    assert.match(probe('grep -rn "x" missing.cs'),/Glob/)
     assert.match(probe({file_path:'missing.cs'},'delivery:analyst','Read'),/Glob/)
     assert.equal(probe({file_path:'file.cs'},'delivery:analyst','Read'),'')
     assert.equal(probe({file_path:'missing.cs'},'other:reviewer','Read'),'')

@@ -2,7 +2,7 @@ import {appendFileSync,lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import {discoveryRoles} from '../scripts/policy.mjs'
 import {hash} from '../scripts/store.mjs'
-import {currentRepair,targetChanged} from '../scripts/repairs.mjs'
+import {agentRepair,currentRepair,readyRepairs,setChanged} from '../scripts/repairs.mjs'
 
 // Classification only. Recognize the same inspections when the coordinator
 // uses Delivery's fallback search or disables the file monitor per invocation.
@@ -47,13 +47,19 @@ export function inspectionLimit(p,run,event){
   if(run.workflowVersion<4 || !event.agent_id || event.agent_type!=='delivery:developer' || !inspection(event))return
   const task=currentRepair(run)
   if(!task && (!run.work || run.phase!=='working' || run.repairs))return
-  const count=countRead(p,run,event,task?.id??'implementation')
+  // Parallel developers each answer for their own file. If the host does not
+  // expose the assignment, any progress on an open target lifts the limit.
+  const sets=task?readyRepairs(run,p):[]
+  const own=sets.length>1?agentRepair(run,p,event,sets):sets[0]
+  if(own===null)return
+  const name=own?.ids[0]??task?.id
+  const count=countRead(p,run,event,name??'implementation')
   if(!count)return
   if(!task){
     if(count===16 || count===32)return {additionalContext:'Limit discovery to the current change. Use the existing handoff, finish the smallest safe edit and focused check, or hand back the missing fact. Report any context pressure now.'}
     return
   }
-  if(count<8 || targetChanged(run,task))return
-  if(count===8)return {additionalContext:task.id+' has 8 inspections with no target change. Stop broad searches. Use the supplied location and focused check. If unsafe, hand back one specific blocker. Do not guess.'}
-  if(count>16)return task.id+' reached 16 inspections without a target change. Stop searching and hand back the exact missing evidence and any test work now. Do not make a speculative edit, bypass this limit or retry the search.'
+  if(count<8 || (own?[own]:sets).some(set=>setChanged(run,set)))return
+  if(count===8)return {additionalContext:name+' has 8 inspections with no target change. Stop broad searches. Use the supplied location and focused check. If unsafe, hand back one specific blocker. Do not guess.'}
+  if(count>16)return name+' reached 16 inspections without a target change. Stop searching and hand back the exact missing evidence and any test work now. Do not make a speculative edit, bypass this limit or retry the search.'
 }

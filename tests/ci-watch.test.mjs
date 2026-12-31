@@ -98,9 +98,9 @@ test('Azure includes all applicable blocking build policies, even if the project
 test('CI watcher stops at the first failure or pass and times out as pending',async()=>{
   for(const status of ['FAIL','PASS','PENDING']){
     let n=0
-    const result=await watchCI(()=>({status:++n===1?'PENDING':status}),ms=>assert.equal(ms,120000))
+    const result=await watchCI(()=>({status:++n===1?'PENDING':status}),ms=>assert.equal(ms,30000))
     assert.equal(result.status,status)
-    assert.equal(n,status==='PENDING'?31:2)
+    assert.equal(n,status==='PENDING'?121:2)
   }
 })
 

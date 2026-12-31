@@ -67,7 +67,7 @@ const server=createServer(async(req,res)=>{
   let text=worker && assignment.subagent_type==='delivery:tester'?footer:'done'
   if(worker && assignment.subagent_type==='delivery:pr-assistant')text=assignment.order
   if(discovery && worker && !use && !condensing){
-    text='details '.repeat(251)
+    text='details '.repeat(301)
     condensing='sent'
   }
   res.writeHead(200,{'Content-Type':'text/event-stream'})

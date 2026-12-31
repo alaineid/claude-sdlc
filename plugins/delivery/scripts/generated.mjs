@@ -86,34 +86,118 @@ export function generatedWrite(run,cwd,tool,input){
   return shellWrite(input.command,cwd,inside,stop)
 }
 
+// Literal targets of a script's own writes. A computed path stays unknown.
+function scriptWrites(text,inside){
+  for(const match of text.matchAll(/(?:Path\(\s*['"]([^'"]+)['"]\s*\)\.(?:write_(?:bytes|text)|unlink|rename|touch)|(?:writeFile(?:Sync)?|appendFile(?:Sync)?)\(\s*['"]([^'"]+)['"]|open\(\s*['"]([^'"]+)['"]\s*,\s*['"][wax])/g))
+    if(inside(match[1]??match[2]??match[3]))return true
+  for(const [,name] of text.matchAll(/\b([A-Za-z_]\w*)\.(?:write_(?:bytes|text)|unlink|rename|touch)\(/g))
+    for(const [,file] of text.matchAll(new RegExp('\\b'+name+'\\s*=\\s*(?:\\w+\\.)?Path\\(\\s*[\'"]([^\'"]+)[\'"]','g')))
+      if(inside(file))return true
+  return false
+}
+// Separate live text from heredoc bodies that are only data: a file written by
+// cat, a Git message, or the program of python or node. This reads just one
+// small, unambiguous form: plain ASCII words, closed quotes, simple $NAME values
+// and a quoted delimiter. An escape, comment, substitution, expansion, bracket
+// or any other heredoc returns nothing, and the older check decides. So does a
+// command that can change how later words are read.
+const program=/^(?:[A-Za-z_]\w*=[\w.\/:@%+,=-]* +)*(?:[\w.\/@+-]*\/)?(?:python[\d.]*|node)(?: |$)/
+const message=/^git(?: +(?:-c +core\.fsmonitor=false|--no-optional-locks|--no-pager))* +(?:commit|tag) /
+function plainText(command){
+  const token=/'[^']*'|"(?:[^"\\$\x60!]|\$(?=[A-Za-z_]))*"|\$[A-Za-z_]\w*|<<(?:'[A-Za-z_]\w*'|"[A-Za-z_]\w*")(?=[ \t\n;&|>]|$)|\d?>&\d|[;&|\n]|[\w \t.,:=@%+\/~*?>-]+?(?=\d?>&\d|[^\w \t.,:=@%+\/~*?>-]|$)/y
+  const programs=[]
+  let text='',segment='',pending,pos=0
+  while(pos<command.length){
+    token.lastIndex=pos
+    const part=token.exec(command)?.[0]
+    // After > these belong to the redirect and do not end the command.
+    if(!part || /^[&|]$/.test(part) && text.endsWith('>'))return
+    pos+=part.length
+    if(part.startsWith('<<')){
+      const tool=segment.trim().replace(/\t/g,' '),file=/^cat +>/.test(tool)
+      if(pending || !file && !program.test(tool+' ') && !message.test(tool+' '))return
+      pending={name:part.slice(3,-1),file,program:program.test(tool+' '),at:text.length}
+    }else if(pending && part.includes('\n')){
+      if(part!=='\n' || pending.file && text.slice(pending.at).trim())return
+      const start=pos
+      for(;;){
+        const next=command.indexOf('\n',pos),end=next<0?command.length:next
+        if(command.slice(pos,end)===pending.name){
+          if(pending.program)programs.push({body:command.slice(start,pos),at:pending.at})
+          pos=end
+          break
+        }
+        if(next<0)return
+        pos=next+1
+      }
+      text+='\n'
+      segment=''
+      pending=undefined
+    }else{
+      text+=part
+      segment=/^[;&|\n]$/.test(part)?'':segment+part
+    }
+  }
+  if(!pending && !/\b(?:function|alias|eval|source|exec|hash|enable|disable|set|setopt|unsetopt|shopt|emulate|autoload|zmodload|trap|coproc|IFS)\b/.test(text))return {text,programs}
+}
 // Literal destinations only. A match can restrict an edit, never permit one.
 function shellWrite(command,cwd,check,stop){
   // Only expand simple absolute scratch assignments with a single definition.
   // Never evaluate a shell expression. Treat the body of a quoted literal
   // cat heredoc as data while checking its destination and subsequent commands.
-  const vars=new Map()
+  const vars=new Map(),plain=plainText(command)
   const prefix=command.match(/^(?:[ \t]*[A-Za-z_]\w*=\/[\w./@+-]+[ \t]*[;\n])+/)?.[0]??''
   for(const m of prefix.matchAll(/([A-Za-z_]\w*)=(\/[\w./@+-]+)/g)){
     if(command.match(new RegExp('\\b'+m[1]+'=','g')).length===1 && !m[2].split('/').includes('..'))vars.set(m[1],m[2])
   }
-  command=command.replace(/(^|[;\n])([ \t]*cat[ \t]+>>?[ \t]*[^\n<;&|]+)[ \t]*<<[ \t]*'([A-Za-z_]\w*)'[ \t]*\n(?:[^\n]*\n)*?\3(?=\n|$)/g,'$1$2')
-  const inside=file=>check(file?.startsWith("'")?file.replace(/'/g,''):file?.replace(/^\$(?:\{(\w+)\}|(\w+))(?=\/|$)/,(s,a,b)=>vars.get(a||b)??s),cwd)
-  for(const part of command.match(/(?:'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.|[^\n;&|'"\\])+/g)??[]){
+  const expand=file=>file?.startsWith("'")?file.replace(/'/g,''):file?.replace(/^\$(?:\{(\w+)\}|(\w+))(?=\/|$)/,(s,a,b)=>vars.get(a||b)??s)
+  // Follow cd into a scratch variable only when nothing else can change it. The
+  // shell sets or ties many other names itself.
+  const once=new Map()
+  const folder=path=>{
+    const name=plain && /^\$(\w+)(?=\/|$)/.exec(path)?.[1]
+    if(!name || !vars.has(name) || !/^(?:s|d|sp|out|work|tmp|temp|scratch|evidence|dir)(?:_?dir)?$/i.test(name))return path
+    if(!once.has(name))once.set(name,plain.text.match(new RegExp('(?<!\\$)\\b'+name+'\\b','g')).length===1)
+    return once.get(name)?expand(path):path
+  }
+  if(plain)return scanWrites(plain.text,plain.programs,cwd,check,expand,folder)?stop:undefined
+  const text=command.replace(/(^|[;\n])([ \t]*cat[ \t]+>[^\n<;&|]+)<<[ \t]*'([A-Za-z_]\w*)'[ \t]*\n(?:[^\n]*\n)*?\3(?=\n|$)/g,'$1$2')
+  // A continued line can hold the destination of the line before it.
+  if(scanWrites(text,[],cwd,check,expand,folder) ||
+    text.includes('\\\n') && scanWrites(text.replace(/\\\n/g,''),[],cwd,check,expand,folder))return stop
+}
+function scanWrites(command,programs,cwd,check,expand,folder){
+  const inside=file=>check(expand(file),cwd),waiting=[...programs]
+  for(const {0:part,index} of command.matchAll(/(?:'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\.|[^\n;&|'"\\])+/g)){
+    // Check a program from the folder in which it runs.
+    while(waiting.length && index+part.length>=waiting[0].at)if(scriptWrites(waiting.shift().body,inside))return true
     const argv=(part.match(/(?:'[^']*'|"[^"]*"|[^\s'">]|>>?)+/g)??[]).map(s=>s.replace(/['"]/g,''))
     const [bin,...args]=argv
     if(!bin)continue
-    if(bin==='cd' && args[0])cwd=resolve(cwd,args[0])
+    if(bin==='cd' && args[0])cwd=resolve(cwd,folder(args[0]))
     for(const match of part.matchAll(/'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|>>?\s*("[^"]+"|'[^']+'|[^\s]+)/g))
-      if(match[1] && inside(match[1].replace(/"/g,'')))return stop
+      if(match[1] && inside(match[1].replace(/"/g,'')))return true
     const tool=basename(bin)
+    // A mode, an edit script or a new branch name is not a file to change.
+    if(tool==='chmod')args.splice(0,args.length,...args.filter(s=>!/^(?:[0-7]{3,4}|[ugoa]*[+=-][rwxXst]+)$/.test(s)))
+    if((tool==='sed'||tool==='perl') && args.some(s=>/^-(?:\w*i|-in-place)/.test(s))){
+      for(let i=0;i<args.length;i++)if(/^-\w*e$/.test(args[i]))args.splice(i+1,1)
+      // Without any script option the first word is the script. An attached one
+      // such as -e's/a/b/' already holds it, so every word is then a file.
+      if(tool==='sed' && !args.some(s=>/^(?:-\w*[ef]|--(?:expression|file)(?:=|$))/.test(s))){
+        const words=args.filter(s=>s && !s.startsWith('-'))
+        if(words.length>1)args.splice(args.indexOf(words[0]),1)
+      }
+    }
+    if(tool==='git')while(args[0]==='-c' && args[1]==='core.fsmonitor=false' || args[0]==='--no-optional-locks')args.splice(0,args[0]==='-c'?2:1)
     // Claude handles clean and worktree restore. The separate Git gate
     // checks staged restores. Keep checking redirects and adjacent commands.
     if(tool==='git' && args[0]==='checkout' && args[1]==='-b' && !args.includes('--'))continue
     if(['cp','install','rsync'].includes(tool)){
-      if(inside(args.at(-1)))return stop
+      if(inside(args.at(-1)))return true
     }else if((/^(?:mv|rm|rmdir|touch|tee|truncate|chmod|unlink)$/.test(tool) ||
-        (/^(?:sed|perl)$/.test(tool) && args.some(s=>/^-\w*i/.test(s))) ||
-        (tool==='git' && args.some(s=>/^(?:checkout|rm|mv)$/.test(s)))) && args.some(inside))return stop
+        (/^(?:sed|perl)$/.test(tool) && args.some(s=>/^-(?:\w*i|-in-place)/.test(s))) ||
+        (tool==='git' && args.some(s=>/^(?:checkout|rm|mv)$/.test(s)))) && args.some(inside))return true
   }
 }
 
@@ -134,10 +218,7 @@ export function coordinatorWrite(run,event){
   if(['Edit','Write','MultiEdit','NotebookEdit'].includes(tool))
     return inside(input.file_path??input.notebook_path)?stop:undefined
   if(tool!=='Bash' || !input.command || run.exportPlan?.producer===hash(input.command))return
-  if(/^\s*(?:python[\d.]*|node)\s/.test(input.command)){
-    for(const match of input.command.matchAll(/(?:Path\(\s*['"]([^'"]+)['"]\s*\)\.write_(?:bytes|text)|(?:writeFile(?:Sync)?|appendFile(?:Sync)?)\(\s*['"]([^'"]+)['"]|open\(\s*['"]([^'"]+)['"]\s*,\s*['"][wax])/g))
-      if(inside(match[1]??match[2]??match[3]))return stop
-  }
+  if(/^\s*(?:\S*\/)?(?:python[\d.]*|node)\s/.test(input.command) && scriptWrites(input.command,inside))return stop
   return shellWrite(input.command,cwd,inside,stop)
 }
 

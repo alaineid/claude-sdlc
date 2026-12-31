@@ -28,5 +28,5 @@ export function handoff(p,run,agents){
       checklistDelta:v.checklistDelta,focus:v.focus,changedPaths:v.focus?v.changedPaths:undefined,reviewNow:v.reviewNow,reusedReviewers:v.reusedReviewers,mode:v.mode,round:v.round}}
   const tester=checks(p,run,agents)
   return {run:summary,ticketHold:ticketHold(run),ciAdvice:ciAdvice(run),ciReconcile:reconcileCommand(run),...pendingRefresh(run),
-    deploymentPlan:livePlan(run,tester),workers:workers(run.session),coverage:coverage(run),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),checks:tester,progress:progress(run),repair:repairProgress(run)}
+    deploymentPlan:livePlan(run,tester),workers:workers(run.session),coverage:coverage(run),results:results(p,run,tester),operationalPlan:operationalPlan(run,agents),operational:operational(run,agents),postMerge:followup(run),watch:monitorStatus(p,run),checks:tester,progress:progress(run),repair:repairProgress(run,p)}
 }

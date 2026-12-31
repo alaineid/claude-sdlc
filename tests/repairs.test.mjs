@@ -10,7 +10,8 @@ const root=fileURLToPath(new URL('../plugins/delivery/',import.meta.url))
 const hooks=JSON.parse(readFileSync(root+'hooks/hooks.json')).hooks.PreToolUse
 const session='scoped-repair'
 const first='save.js|submit|keep validated name|test stale saves'
-const second='save.js|resubmit|preserve paid name|test returned cases'
+// Overlapping anchors stay separate, so this pair still takes turns.
+const second='save.js|submit|preserve paid name|test returned cases'
 const header='Risk: high\nRead this guide first using Read: "'+root+'superpowers/verification.md"\n'
 
 function setup(t,kind='fix-bug'){

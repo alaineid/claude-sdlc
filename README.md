@@ -38,6 +38,16 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.12.0
+
+This release makes deliveries faster without removing a review, test or approval. It applies to `/build-feature` and `/fix-bug`. Runs already in progress continue.
+
+- **Review fixes in parallel.** Up to three fixes in one file go to one developer, and up to four developers work on separate files at once. Overlapping fixes stay in order. Files compiled together in one top-level folder take turns. Every fix still needs an edit made after its launch and its own observation, and the combined result is reviewed again. Finished fixes survive a resume.
+- **Fewer coordinator steps.** `verify`, `final`, `revise`, `reopen`, `extend`, `resolved` and `retarget` accept `--next=<risk>` and return the next agents to launch. `resolved` can record several finished fixes in one call. `extend` accepts up to eight corrections. Commands that change the same delivery take turns, so overlapping calls no longer lose a result.
+- **Earlier tester.** `--with-tester` starts the tester alongside the reviewers for source reading and quick checks. Full suites still wait for approval, and the same tester continues.
+- **Fewer refused calls.** Testers can collect evidence with a wider set of explicit read-only commands. A search with one missing path runs and names it. A refused path shows where the file is tracked. In zsh an unquoted `--include=*.ts` works. Handbacks may run to 300 words. In a plain command, text inside a Python program or a Git message is no longer mistaken for a shell command. Registered checks, unrelated commits and anything that writes or starts a configured program are refused.
+- **Quicker CI results.** The built-in CI watcher looks every 30 seconds instead of every two minutes, for up to an hour. The merge watcher is unchanged.
+
 ## Delivery 1.11.24
 
 - **Clickable decisions.** Clicking **Allow** on a deferral, a push before CI or an empty first commit is now recorded in the Claude Desktop app. The app leaves the empty `annotations` field out of the answer, and Delivery refused every such answer. A missing field now counts as empty. Notes, previews, extra fields and changed questions are still refused, and only the user's own click counts. This applies to `/build-feature` and `/fix-bug`.
@@ -491,6 +501,7 @@ node tests/claude-ticket-smoke.mjs fix-bug
 node tests/claude-merge-smoke.mjs
 node tests/claude-source-smoke.mjs
 node tests/claude-decision-smoke.mjs
+node tests/claude-repairs-smoke.mjs
 ```
 
 The smoke tests run the real CLI with a temporary home, a dummy key and a loopback-only mock Messages endpoint. They check delegated tasks, simulated ticket reads, guard denials, the merge watcher, all three slash commands, isolated PR review and read-only reviewer dispatch, literal argument handling, the Opus high developer request on first dispatch and after a simulated correction, plus acceptance and rejection of tester results. Each test requires a free local port. No production account or live model is used.

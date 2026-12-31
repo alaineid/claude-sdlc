@@ -28,7 +28,11 @@ export function nativeFilter(tool,input){
   const field=tool==='Glob'?'pattern':'glob'
   const value=input[field]
   if(typeof value!=='string'||!/[{}]/.test(value))return
-  if(value.length>1024 || !/^[\w.*?{},/-]+$/.test(value))return guidance
+  // A generated file can carry a braced ID in its name. Match it literally.
+  const named=value.replace(/\{([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\}/gi,'[{]$1[}]')
+  if(named!==value && !/[{}]/.test(named.replace(/\[[{}]\]/g,'')) && named.length<=1024 && !named.startsWith('/') && !named.split('/').includes('..'))
+    return {...input,[field]:named}
+  if(value.length>1024 || !/^[\w.*?{},/ @+()-]+$/.test(value))return guidance
   let pos=0,groups=0
   function expand(depth){
     if(depth>5)throw Error()

@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process'
 import {createHash, randomBytes} from 'node:crypto'
 import {homedir} from 'node:os'
 import {join,resolve} from 'node:path'
-import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,readlinkSync,renameSync,writeFileSync,realpathSync} from 'node:fs'
+import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,readlinkSync,renameSync,writeFileSync,realpathSync,unlinkSync} from 'node:fs'
 
 export function hash(x) {
   return createHash('sha256').update(x).digest('hex')
@@ -85,6 +85,51 @@ export function load(p,id) {
     delete run.ci.results
   }
   return run
+}
+// Commands that change one run take turns. Without this a slower command could
+// save an older copy over a result recorded meanwhile. The lock ends with the
+// process. One left by a stopped process, or far older than any command, is
+// replaced by a single waiter.
+const stale=180000
+function claim(path,text){
+  try{writeFileSync(path,text,{flag:'wx',mode:0o600});return true}
+  catch(error){if(error.code!=='EEXIST')throw error}
+}
+function abandoned(path){
+  let owner,age
+  try{owner=Number(readFileSync(path,'utf8').split(' ')[0]);age=Date.now()-lstatSync(path).mtimeMs}
+  catch(error){if(error.code==='ENOENT')return false;throw error}
+  if(age>stale)return true
+  if(!owner)return age>5000
+  try{process.kill(owner,0);return false}catch(error){return error.code==='ESRCH'}
+}
+export function hold(p,id,limit=15000){
+  const path=join(p.dir,id+'.lock'),pause=new Int32Array(new SharedArrayBuffer(4))
+  const until=Date.now()+limit,mine=process.pid+' '+randomBytes(8).toString('hex')
+  while(/^[a-f0-9]{10}$/.test(id??'') && existsSync(p.dir)){
+    if(claim(path,mine)){
+      let held=true
+      const release=()=>{
+        if(!held)return
+        held=false
+        try{if(readFileSync(path,'utf8')===mine)unlinkSync(path)}catch{ /* Already removed. */ }
+      }
+      process.once('exit',release)
+      return release
+    }
+    if(abandoned(path)){
+      // Look again while no other waiter can replace it.
+      const guard=path+'.stale'
+      const clear=file=>{try{unlinkSync(file)}catch{ /* Already removed. */ }}
+      if(claim(guard,mine)){
+        if(abandoned(path))clear(path)
+        clear(guard)
+      }else if(abandoned(guard))clear(guard)
+    }
+    if(Date.now()>until)throw Error('Another Delivery command is still changing this run. Nothing was changed. Repeat this command once it finishes.')
+    Atomics.wait(pause,0,0,40)
+  }
+  return ()=>{}
 }
 export function active(p,includeComplete=false) {
   if (!existsSync(p.dir)) return []
