@@ -28,16 +28,18 @@ function choice(cwd,run,decision){
   const result=(label='Allow')=>({...decision,answers:{[decision.questions[0].question]:label},annotations:{}})
   const pre=(more={})=>hook('PreToolUse',decision,more)
   const post=(label,more={})=>hook('PostToolUse',result(label),{tool_response:result(label),...more})
-  const receipt=(source='user_temporary',input=decision,label='Allow')=>{
+  // The Desktop app leaves annotations out of the event and the transcript.
+  const plain=(label='Allow')=>({...decision,answers:{[decision.questions[0].question]:label}})
+  const receipt=(source='user_temporary',input=decision,label='Allow',more={})=>{
     const request={type:'assistant',sessionId:session,cwd,uuid:'request-id',message:{
       role:'assistant',content:[{type:'tool_use',id,name:'AskUserQuestion',input}]}}
     const answer={type:'user',sessionId:session,cwd,promptId:prompt,sourceToolAssistantUUID:request.uuid,
       permissionDecision:{decision:'accept',source,grantScope:'once'},toolUseResult:result(label),message:{
-        role:'user',content:[{type:'tool_result',tool_use_id:id,content:'Selection'}]}}
+        role:'user',content:[{type:'tool_result',tool_use_id:id,content:'Selection'}]},...more}
     writeFileSync(file,[request,answer].map(r=>JSON.stringify(r)).join('\n')+'\n')
   }
   const confirm=()=>spawnSync(process.execPath,[script,'confirm',run,session],opts)
-  return {pre,post,receipt,confirm,result}
+  return {pre,post,receipt,confirm,result,plain}
 }
 
 test('choice hooks listen only for the original question and the completed result',()=>{
@@ -66,6 +68,71 @@ for(const kind of ['build-feature','fix-bug']){
     assert.ok(confirm().status)
   })
 }
+
+for(const kind of ['build-feature','fix-bug']){
+  test(kind+' records Allow when the Desktop app leaves annotations out of the result',t=>{
+    const f=fixture(t,kind)
+    f.run('add','Live monitoring')
+    const {decision}=f.run('defer','R2','Await deployment')
+    const {pre,post,confirm,receipt,plain}=choice(f.cwd,f.start.id,decision)
+    pre()
+    assert.match(post('Allow',{tool_input:plain(),tool_response:plain()}),/decision\.mjs.*confirm/)
+    receipt('user_temporary',decision,'Allow',{toolUseResult:plain()})
+    assert.match(confirm().stdout,/deferral recorded/)
+    assert.equal(f.run('report').run.deferrals.R2.status,'approved')
+    assert.ok(confirm().status)
+  })
+}
+
+test('a result without annotations is checked as strictly as one with them',t=>{
+  const f=fixture(t,'build-feature')
+  f.run('add','Check the portal')
+  const {decision}=f.run('defer','R2','Await deployment')
+  const {pre,post,confirm,receipt,plain}=choice(f.cwd,f.start.id,decision)
+  const good={tool_input:plain(),tool_response:plain()}
+  const question=decision.questions[0].question
+  const changed=structuredClone(plain()),option=structuredClone(plain())
+  changed.questions[0].question+=' Also approve the release.'
+  option.questions[0].options[1].description='Allow something else'
+  const refused={
+    decline:plain('Decline'),
+    notes:{...plain(),annotations:{[question]:{notes:'Only this week'}}},
+    preview:{...plain(),annotations:{[question]:{preview:'text'}}},
+    'null annotations':{...plain(),annotations:null},
+    'list of annotations':{...plain(),annotations:[]},
+    'extra key':{...plain(),response:'Allow'},
+    'second answer':{...plain(),answers:{...plain().answers,Other:'Allow'}},
+    'no answer':decision,
+    'changed question':changed,
+    'changed option':option
+  }
+  for(const [name,value] of Object.entries(refused)){
+    // Claude's event: either part alone is enough to refuse it.
+    for(const more of [{tool_input:value,tool_response:value},{tool_input:value},{tool_response:value}]){
+      pre()
+      assert.doesNotMatch(post('Allow',{...good,...more})??'',/confirm/,name)
+      receipt('user_temporary',decision,'Allow',{toolUseResult:plain()})
+      assert.ok(confirm().status,name)
+    }
+    // The transcript, after an event that passed.
+    pre()
+    assert.match(post('Allow',good),/confirm/)
+    receipt('user_temporary',decision,'Allow',{toolUseResult:value})
+    assert.ok(confirm().status,name)
+  }
+  const accept={decision:'accept',source:'user_temporary',grantScope:'once'}
+  for(const permissionDecision of [undefined,null,{},{...accept,decision:'reject'},{...accept,source:'hook'},
+    {...accept,source:'user_permanent'},{...accept,grantScope:'session'},{...accept,grantScope:undefined}]){
+    pre()
+    assert.match(post('Allow',good),/confirm/)
+    receipt('user_temporary',decision,'Allow',{toolUseResult:plain(),permissionDecision})
+    assert.ok(confirm().status,JSON.stringify(permissionDecision))
+  }
+  assert.equal(f.run('report').run.deferrals.R2.status,'pending')
+  // The same setup with nothing changed is recorded.
+  receipt('user_temporary',decision,'Allow',{toolUseResult:plain()})
+  assert.match(confirm().stdout,/deferral recorded/)
+})
 
 test('refuses prefilled answers, alternate text, another session, reviewer, declines, absent prompts and hook-originated results',t=>{
   const f=fixture(t,'build-feature')

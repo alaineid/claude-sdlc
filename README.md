@@ -38,6 +38,10 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.24
+
+- **Clickable decisions.** Clicking **Allow** on a deferral, a push before CI or an empty first commit is now recorded in the Claude Desktop app. The app leaves the empty `annotations` field out of the answer, and Delivery refused every such answer. A missing field now counts as empty. Notes, previews, extra fields and changed questions are still refused, and only the user's own click counts. This applies to `/build-feature` and `/fix-bug`.
+
 ## Delivery 1.11.23
 
 These changes apply to `/build-feature` and `/fix-bug` unless noted.
@@ -486,6 +490,7 @@ node tests/claude-ticket-smoke.mjs build-feature
 node tests/claude-ticket-smoke.mjs fix-bug
 node tests/claude-merge-smoke.mjs
 node tests/claude-source-smoke.mjs
+node tests/claude-decision-smoke.mjs
 ```
 
 The smoke tests run the real CLI with a temporary home, a dummy key and a loopback-only mock Messages endpoint. They check delegated tasks, simulated ticket reads, guard denials, the merge watcher, all three slash commands, isolated PR review and read-only reviewer dispatch, literal argument handling, the Opus high developer request on first dispatch and after a simulated correction, plus acceptance and rejection of tester results. Each test requires a free local port. No production account or live model is used.

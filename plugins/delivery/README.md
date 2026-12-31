@@ -4,6 +4,10 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.11.24
+
+- **Clickable decisions.** Clicking **Allow** on a deferral, a push before CI or an empty first commit is now recorded in the Claude Desktop app. The app leaves the empty `annotations` field out of the answer, and Delivery refused every such answer. A missing field now counts as empty. Notes, previews, extra fields and changed questions are still refused, and only the user's own click counts. This applies to `/build-feature` and `/fix-bug`.
+
 ## Delivery 1.11.23
 
 These changes apply to `/build-feature` and `/fix-bug` unless noted.

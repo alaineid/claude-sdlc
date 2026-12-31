@@ -38,8 +38,11 @@ function context(cwd,id,session){
   if(run.session!==session || run.phase==='complete' || !['build-feature','fix-bug'].includes(run.kind))throw Error()
   return {p,run}
 }
-function answer(input){
-  return {...input,answers:{[input.questions[0].question]:'Allow'},annotations:{}}
+// The Desktop app leaves annotations out when the user added none. That equals an
+// empty object. Notes, a preview or any other difference is not a plain Allow.
+function allowed(result,request){
+  return isDeepStrictEqual({annotations:{},...result},
+    {...request,answers:{[request.questions[0].question]:'Allow'},annotations:{}})
 }
 
 function observe(event){
@@ -63,7 +66,7 @@ function observe(event){
   }
   if(!isDeepStrictEqual(readFacts(path),reference))return
   unlinkSync(path)
-  if(!isDeepStrictEqual(input,answer(request)) || !isDeepStrictEqual(response,input))return pending
+  if(!allowed(input,request) || !allowed(response,request))return pending
   // Claude records the user decision only after PostToolUse returns.
   writeFileSync(path,JSON.stringify({...reference,selected:true}),{flag:'wx',mode:0o600})
   return 'Confirm the user choice before proceeding. Run this once and require success.\n'+
@@ -90,7 +93,7 @@ function clicked(reference,session,request){
       if(row.type==='user' && row.message.content.some(x=>x.type==='tool_result' && x.tool_use_id===tool && !x.is_error)){
         const d=row.permissionDecision
         if(row.promptId!==prompt || d?.decision!=='accept' || d.source!=='user_temporary' ||
-          d.grantScope!=='once' || !isDeepStrictEqual(row.toolUseResult,answer(request)))return false
+          d.grantScope!=='once' || !allowed(row.toolUseResult,request))return false
         source=row.sourceToolAssistantUUID
       }
       if(source && row.type==='assistant' && row.uuid===source)
