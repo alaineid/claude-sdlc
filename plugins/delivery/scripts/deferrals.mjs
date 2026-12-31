@@ -29,7 +29,11 @@ export function withdraw(p,run,key){
 
 export function approve(p,run,event){
   if(event.hook_event_name!=='UserPromptSubmit'||event.session_id!==run.session||event.agent_id||event.agent_type)return
-  const parts=/^approve deferral ([a-f0-9]{10}) (R[1-9]\d*) ([a-f0-9]{16})$/.exec(event.prompt?.trim())
+  return approveDeferral(p,run,event.prompt?.trim())
+}
+
+export function approveDeferral(p,run,prompt){
+  const parts=/^approve deferral ([a-f0-9]{10}) (R[1-9]\d*) ([a-f0-9]{16})$/.exec(prompt)
   if(!parts || parts[1]!==run.id || run.phase==='complete')return
   const entry=run.deferrals?.[parts[2]]
   if(!entry || entry.status!=='pending' || parts[3]!==entry.nonce)return

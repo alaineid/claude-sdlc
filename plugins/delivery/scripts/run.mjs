@@ -28,6 +28,7 @@ import {classify,plan,complexityAdvice,followupAdvice} from './policy.mjs'
 import {planRepairs,resolveBatch,extendRepair,repairProgress,currentRepair,updateRepair,checkRepairEvidence} from './repairs.mjs'
 import {recordSource} from './tester-source.mjs'
 import {checkReview,freeze,invalidate,progress,revise,stage} from './rounds.mjs'
+import {decisionQuestion} from './decision.mjs'
 import {request,withdraw} from './deferrals.mjs'
 import {missingInputs,requires} from './gate-inputs.mjs'
 import {workers} from './workers.mjs'
@@ -312,7 +313,8 @@ function main([op,...args]) {
       }
       delete run.exportFailure
       run.protectedPaths=proposed.protectedPaths
-      run.exportPlan=proposed.exportPlan
+      run.exportPlan={...proposed.exportPlan,format:2}
+      delete run.exportReview
       run.exportHistory=proposed.exportHistory
     }
   }else if(op==='design'){
@@ -627,9 +629,9 @@ function main([op,...args]) {
   if(op==='rebind' || op==='retry')launches[Number(rest[0].slice(1))-1]=rest[op==='rebind'?1:2]
   const overlap=['verify','finish','prepublish'].includes(op) && p.git?
     overlaps(p.root,run.baseline.head,run.candidate?.head,Object.keys(run.manifest?.paths??{}).concat(op==='verify'?[]:originalPaths)):undefined
-  return {id,phase:run.phase,next,followupAdvice:op==='implement'?followupAdvice:undefined,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
+  return {id,phase:run.phase,next,followupAdvice:op==='implement'?followupAdvice:undefined,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,exportReview:run.exportReview,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
     missingSources:op==='acceptance'?missingSources(run):undefined,
-    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
+    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,decision:approval?decisionQuestion(run,approval):undefined,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,repair:repairProgress(run),progress:current,previousBudget,verification,checks:tester,
     pushConditions:run.pushConditions,followUps:run.followUps,gateCount:run.work?.gates.length,candidate:run.candidate,required:run.required,criteria:run.criteria,agents:run.workflowVersion>=6 && op!=='finish'?undefined:agents}
 }
 try {console.log(JSON.stringify(main(process.argv.slice(2))))}

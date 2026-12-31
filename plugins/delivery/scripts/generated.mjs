@@ -34,7 +34,7 @@ function covered(run,path){
   const value=path.toLowerCase()
   return run.protectedPaths?.some(root=>value===root.toLowerCase() || value.startsWith(root.toLowerCase()+'/'))
 }
-function solutionExport(command){
+export function solutionExport(command){
   for(const [words] of segments(command)){
     const [bin,...argv]=words
     if(argv.some(arg=>arg==='--help'||arg==='-h'))continue
@@ -43,19 +43,12 @@ function solutionExport(command){
     if(script && /^export[-_]unpack(?:[-_][\w.-]+)?\.ps1$/i.test(basename(script)))return true
   }
 }
-export function generatedWrite(run,cwd,tool,input,declaring=false,project){
+export function generatedWrite(run,cwd,tool,input){
   if(tool==='Read' || tool==='Glob' || tool==='Grep')return
   if(tool==='Bash'){
     const cmd=input.command
     if(/\brun\.mjs["']?\s+generate\s/.test(cmd) && /\|(?!\|)/.test(cmd))
       return 'Run generate alone. A pipe can hide a failed declaration. Check exportPlan.key and the exact path list before starting the producer.'
-    if(!declaring && run.exportPlan?.producer!==hash(cmd) && solutionExport(cmd))
-      return 'Use generate before a solution export. Confirm exportPlan.key and every expected protected path. Run only the exact planned producer.'
-    if(run.exportFailure && hash(cmd)===run.exportFailure.producer)
-      return 'Export declaration failed. Correct protect and generate before starting the producer.'
-    if(run.exportPlan && hash(cmd)!==run.exportPlan.producer &&
-      cmd.split(/\s*(?:&&|\|\||[\n;|])\s*/).some(s=>hash(s.trim())===run.exportPlan.producer))
-      return 'Run the exact planned generator alone, in the foreground. Do not hide export status with a pipeline.'
   }
   if(!run.protectedPaths?.length)return
   const origin=cwd
@@ -70,17 +63,6 @@ export function generatedWrite(run,cwd,tool,input,declaring=false,project){
   }
   const stop='Generated output is protected. Use the project producer and verify the whole export. Report unrelated drift without trimming it.'
   if(tool!=='Bash')return inside(input.file_path??input.notebook_path)?stop:undefined
-  if(run.exportPlan && hash(input.command)===run.exportPlan.producer){
-    if(input.run_in_background || cwd!==run.root || run.phase==='review')
-      return 'Run the planned generator in the foreground from the checkout root before review.'
-    try{
-      if(project && lstatSync(receipt(project,run)+'.pending',{throwIfNoEntry:false}))
-        return 'The original export was backgrounded. Wait for its result. Never start a duplicate producer.'
-      const state=current({root:run.root,git:true},run)
-      if(JSON.stringify(state)!==JSON.stringify(run.exportPlan.before))
-        return 'Generated files changed after planning. Reconcile drift before a new export.'
-    }catch{return 'Cannot verify generated files before export. Inspect the checkout.'}
-  }
   return shellWrite(input.command,cwd,inside,stop)
 }
 
@@ -104,12 +86,14 @@ function shellWrite(command,cwd,check,stop){
     for(const match of part.matchAll(/'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|>>?\s*("[^"]+"|'[^']+'|[^\s]+)/g))
       if(match[1] && inside(match[1].replace(/"/g,'')))return stop
     const tool=basename(bin)
+    // Claude handles clean and worktree restore. The separate Git gate
+    // checks staged restores. Keep checking redirects and adjacent commands.
     if(tool==='git' && args[0]==='checkout' && args[1]==='-b' && !args.includes('--'))continue
     if(['cp','install','rsync'].includes(tool)){
       if(inside(args.at(-1)))return stop
     }else if((/^(?:mv|rm|rmdir|touch|tee|truncate|chmod|unlink)$/.test(tool) ||
         (/^(?:sed|perl)$/.test(tool) && args.some(s=>/^-\w*i/.test(s))) ||
-        (tool==='git' && args.some(s=>/^(?:restore|checkout|rm|clean|mv)$/.test(s)))) && args.some(inside))return stop
+        (tool==='git' && args.some(s=>/^(?:checkout|rm|mv)$/.test(s)))) && args.some(inside))return stop
   }
 }
 
@@ -156,6 +140,10 @@ export function keepCheckedCommit(run){
   if(!last || last.pr || last.checkedHead || !text?.token || text.token!==last.local?.token ||
      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(text.head) || !/^[a-f0-9]{64}$/.test(text.payload))return
   last.checkedHead=text.head
+  if(run.exportReview){
+    last.exportReview=run.exportReview
+    delete run.exportReview
+  }
   if(!run.exportPlan)return
   last.exportPlan=run.exportPlan
   last.exportHistory=run.exportHistory
@@ -174,8 +162,9 @@ export function planExport(p,run,command,paths){
     // Re-plan a failed or unlaunched export only after restoring its exact inputs.
     const sealed=proof?.isFile() && !JSON.parse(readFileSync(file,'utf8')).problem
     if(sealed || pending && !proof || JSON.stringify(state)!==JSON.stringify(prior.before)){
-      const digest=validateProof(p,run,state)
-      run.exportHistory=[...(run.exportHistory??[]),{key:prior.key,paths:prior.paths,producer:prior.producer,digest}]
+      const effective=folderOutputs(p,run,state)??prior
+      const digest=validateProof(p,{...run,exportPlan:effective},state)
+      run.exportHistory=[...(run.exportHistory??[]),{key:prior.key,paths:effective.paths,producer:prior.producer,digest}]
     }
     delete run.exportPlan
   }
@@ -195,7 +184,7 @@ export function planExport(p,run,command,paths){
   if(!p.git || !command || command.length>2000 || /[;&|<>$\x60\x00-\x1f]/.test(command) ||
     !/\b(?:export|generate|build|pack|unpack|sync|generatecode|codegen)(?:[._-]|\b)/i.test(command) ||
     /^(?:\S*\/)?(?:cp|mv|rm|sed|tee|git|install|rsync|touch|echo|printf)\s/.test(command.trim()) ||
-    generatedWrite(run,p.root,'Bash',{command},true) || !paths.length ||
+    generatedWrite(run,p.root,'Bash',{command}) || !paths.length ||
     paths.some(path=>!literal(path) || !covered(run,path)))
     throw Error('Declare one literal project generator command and its exact protected output files before export.')
   const before=current(p,run)
@@ -207,13 +196,65 @@ export function planExport(p,run,command,paths){
 function receipt(p,run){
   return join(p.dir,run.id+'.export-'+run.exportPlan.key)
 }
+// Execution is Claude's decision. These observations affect evidence only,
+// never the command, its arguments or the host's permission prompt.
+function launchPath(p,run,event){
+  const key=[event.session_id,event.tool_use_id,event.agent_id,event.tool_input.command,run.exportPlan?.key,run.protectedPaths]
+  return join(p.dir,run.id+'.launch-'+hash(JSON.stringify(key)))
+}
+function implicitReceipt(p,run){
+  return join(p.dir,run.id+'.solution-'+hash(JSON.stringify([run.protectedPaths,run.ci?.history?.length])))
+}
+function standaloneSolution(cmd){
+  // A pipe or second command can hide a failed producer.
+  return !/[;&|<>$`\n\r]/.test(cmd) && solutionExport(cmd)
+}
+export function observeExportStart(p,run,event){
+  const input=event.tool_input,cmd=input.command
+  if(!p.git || !run.protectedPaths?.length || run.phase==='review' || input.run_in_background ||
+     !event.tool_use_id || event.session_id!==run.session || realpathSync(event.cwd)!==p.root)return
+  const plan=run.exportPlan
+  if(plan?hash(cmd)!==plan.producer:!standaloneSolution(cmd))return
+  const state=current(p,run)
+  if(plan?JSON.stringify(state)!==JSON.stringify(plan.before):Object.keys(state).length)return
+  writeFileSync(launchPath(p,run,event),'1',{flag:'wx',mode:0o600})
+}
+function observedStart(p,run,event){
+  return lstatSync(launchPath(p,run,event),{throwIfNoEntry:false})?.isFile()
+}
+function implicitExport(p,run,event){
+  if(!p.git || !run.protectedPaths?.length || !event.tool_use_id || event.tool_response?.backgroundTaskId ||
+     !standaloneSolution(event.tool_input.command) || !observedStart(p,run,event))return
+  const state=current(p,run)
+  if(!Object.keys(state).length)return
+  const proof={digest:hash(JSON.stringify(state)),producer:hash(event.tool_input.command)}
+  writeFileSync(implicitReceipt(p,run),JSON.stringify(proof),{flag:'wx',mode:0o600})
+  return 'Observed the solution export. Check the complete diff and paired outputs in review.'
+}
+
+// A directory is a scope, not a literal file. Resolve it to the changed
+// files once and bind the entire protected snapshot to the original receipt.
+function folderOutputs(p,run,state){
+  const plan=run.exportPlan
+  if(!plan || !plan.paths.length || !plan.paths.every(path=>literal(path) &&
+    lstatSync(join(p.root,path),{throwIfNoEntry:false})?.isDirectory()))return
+  const paths=Object.keys(state).filter(path=>plan.paths.some(root=>path.startsWith(root+'/')))
+  if(plan.paths.some(root=>!paths.some(path=>path.startsWith(root+'/'))))
+    throw Error('Missing generated files in a declared output directory. Check the full export.')
+  return {...plan,paths}
+}
+
 // Only an exact foreground launch may supply evidence. Claude can promote
 // that launch to a background task when a message arrives.
 export function observeExport(p,run,event){
   const plan=run.exportPlan
-  if(!plan || run.phase==='review' || hash(event.tool_input.command)!==plan.producer ||
-    event.tool_input.run_in_background || realpathSync(event.cwd)!==p.root)return
+  if(run.phase==='review' || event.tool_input.run_in_background || realpathSync(event.cwd)!==p.root)return
+  if(!plan)return implicitExport(p,run,event)
+  if(hash(event.tool_input.command)!==plan.producer)return
   const r=event.tool_response
+  if(plan.format && event.tool_use_id && !observedStart(p,run,event) &&
+     !(r?.backgroundTaskId && JSON.stringify(current(p,run))===JSON.stringify(plan.before)))
+    return 'Export inputs were not confirmed before launch. Inspect pre-existing changes. Do not reset the worktree.'
   if(r?.backgroundTaskId){
     const job={session:event.session_id,taskId:r.backgroundTaskId,path:r.backgroundOutputPath,
       transcript:event.transcript_path,tool:event.tool_use_id,start:Date.now()}
@@ -223,7 +264,9 @@ export function observeExport(p,run,event){
     return 'Claude moved the export to the background. Wait for '+job.taskId+' completion. The next verify or generate checks the original receipt. Do not repeat it.'
   }
   if(lstatSync(receipt(p,run)+'.pending',{throwIfNoEntry:false}))return 'Wait for the original export task.'
-  return seal(p,run,current(p,run))
+  const state=current(p,run)
+  const folders=folderOutputs(p,run,state)
+  return seal(p,folders?{...run,exportPlan:folders}:run,state)
 }
 function seal(p,run,result){
   const plan=run.exportPlan,prior=new Set((run.exportHistory??[]).flatMap(e=>e.paths))
@@ -265,7 +308,11 @@ function validateProof(p,run,actual){
 }
 export function verifyGenerated(p,run,files,candidate){
   keepCheckedCommit(run)
-  if(run.exportFailure)throw Error('Export declaration failed. Correct the paths and run generate successfully before verification.')
+  const file=p.dir && run.id && !run.exportPlan && run.protectedPaths?.length?implicitReceipt(p,run):undefined
+  const proof=file && lstatSync(file,{throwIfNoEntry:false})?.isFile()?
+    JSON.parse(readFileSync(file,'utf8')):undefined
+  if(run.exportFailure && proof?.producer!==run.exportFailure.producer)
+    throw Error('Export declaration failed. Correct the paths and run generate successfully before verification.')
   if(!p.git || !run.protectedPaths?.length)return
   const actual=changed(p,run,files)
   const names=Object.keys(actual)
@@ -278,7 +325,30 @@ export function verifyGenerated(p,run,files,candidate){
   if(base && base!==candidate.head &&
     git(p.root,'diff','--name-only','--no-renames','-z',base,candidate.head,'--').split('\0').some(path=>covered(run,path)))
     throw Error('Generated files were committed before verification. Check the original export and branch.')
+  const digest=hash(JSON.stringify(actual))
+  if(run.exportReview && run.exportReview.digest!==digest && !run.exportPlan?.format)
+    throw Error('Generated export drift after review. Reconcile the changed files.')
   if(!names.length && !run.exportPlan)return
-  if(run.exportPlan)return validateProof(p,run,actual)
+  if(proof?.digest===digest){
+    run.exportReview={origin:'observed',files:names.length,digest}
+    return digest
+  }
+  if(run.exportPlan){
+    const folders=folderOutputs(p,run,actual)
+    if(!folders)return validateProof(p,run,actual)
+    const path=receipt(p,run)
+    // Older folder declarations could never match individual filenames.
+    // Keep that output for independent review without inventing a receipt.
+    if(!folders.format && !run.exportHistory?.length && !Object.keys(folders.before).length &&
+       folders.paths.length===names.length && !lstatSync(path,{throwIfNoEntry:false}) &&
+       !lstatSync(path+'.pending',{throwIfNoEntry:false})){
+      run.exportReview={origin:'unverified',files:names.length,digest,
+        required:'Check original producer evidence, all files and paired outputs in review. Report missing proof. Never claim a verified export or discard work to fix a missing receipt.'}
+      return
+    }
+    const verified=validateProof(p,{...run,exportPlan:folders},actual)
+    run.exportReview={origin:'observed',files:names.length,digest}
+    return verified
+  }
   throw Error('Missing or stale generated export evidence. Stop, reconcile drift and use generate before a fresh project export.')
 }

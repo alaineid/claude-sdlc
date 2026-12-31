@@ -9,6 +9,7 @@ import {commandProblem,fetchProblem,monitorProblem,sameStatus} from './commands.
 import {project} from '../scripts/store.mjs'
 import {publicationProblem} from './publication.mjs'
 import {scopeShell} from './shell.mjs'
+import {segments} from '../scripts/gate-equivalence.mjs'
 import {implementing,reviewing,pendingFollowup} from './invocation.mjs'
 import {capacityRead,evidenceRead,finalGitRead,supportRead,inspectionRead} from './evidence.mjs'
 
@@ -194,6 +195,22 @@ function slotAccess(input){
   return /\.claude\/delivery-v1\/test-slots(?:[/'"\s]|$)/.test(input.command??input.path??input.pattern??input.file_path??'')
 }
 
+function reviewCleanup(command){
+  for(const [words] of segments(command)){
+    let i=0
+    while(/^(?:env|command|exec|[A-Za-z_]\w*=.*)$/.test(words[i]))i++
+    if(!/(?:^|\/)git$/.test(words[i++]))continue
+    while(words[i]?.startsWith('-')){
+      if(['-c','-C','--git-dir','--work-tree','--namespace','--config-env'].includes(words[i++]))i++
+    }
+    if(words[i]==='restore')return true
+    if(words[i]==='clean'){
+      const args=words.slice(i+1)
+      if(!args.slice(0,args.includes('--')?args.indexOf('--'):args.length).some(arg=>arg==='--dry-run'||/^-[dfiqxX]*n[dfiqxXn]*$/.test(arg)))return true
+    }
+  }
+}
+
 async function workPolicy(event){
   const {cwd,session_id,agent_type:role,tool_name,tool_input}=event
   const inspection={}
@@ -226,6 +243,9 @@ async function workPolicy(event){
     if(bash && /^\s*node\s+(?:"[^"]*\/schedule\.mjs"|'[^']*\/schedule\.mjs'|\S*\/schedule\.mjs)\s/.test(tool_input.command) && reviewing(event))
       return 'Standalone PR review is read-only. Never reserve test capacity or start suites.'
     if(bash && reviewing(event)){
+      const {solutionExport}=await import('../scripts/generated.mjs')
+      if(solutionExport(tool_input.command) || reviewCleanup(tool_input.command))
+        return 'Standalone PR review is read-only. Inspect the existing diff without exporting or restoring files.'
       if(/\brun\.mjs["']?\s+["']?(?:pr-sync|pr-options|pr-text|pr-agent|link|ci-result|prepublish|finish|ticket-recovery|postcheck|postresult|monitor|sync|receipt)\b/.test(tool_input.command) ||
          /\bci-watch\.mjs\b.*--reconcile\b/.test(tool_input.command))
         return 'Standalone PR review is read-only. Do not prepare or refresh an implementation PR.'
@@ -244,9 +264,12 @@ async function workPolicy(event){
     if(!run)return reason || (typeof filter==='string'?filter:filter?
       'Prepare this single normalized search filter before retrying: '+(tool_name==='Glob'?filter.pattern:filter.glob):fallback)
     if(bash || run.protectedPaths?.length){
-      const {generatedWrite}=await import('../scripts/generated.mjs')
-      const stop=generatedWrite(run,cwd,tool_name,tool_input,false,p)
+      const {generatedWrite,observeExportStart}=await import('../scripts/generated.mjs')
+      const stop=generatedWrite(run,cwd,tool_name,tool_input)
       if(stop)return stop
+      if(bash && (run.exportPlan || /export|unpack/i.test(tool_input.command))){
+        try{observeExportStart(p,run,event)}catch{} // Missing evidence is checked at review.
+      }
     }
     if(run.delegation && !role && !event.agent_id){
       const {coordinatorWrite}=await import('../scripts/generated.mjs')

@@ -54,6 +54,16 @@
             "timeout": 3700
           }
         ]
+      },
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/decision.mjs\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -174,6 +184,16 @@
             "async": true,
             "asyncRewake": true,
             "timeout": 3700
+          }
+        ]
+      },
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/decision.mjs\"",
+            "timeout": 5
           }
         ]
       }

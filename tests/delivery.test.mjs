@@ -111,7 +111,7 @@ test('routing and local usage hooks are scoped', () => {
   assert.match(hooks.SessionStart[0].hooks[0].command,/hooks\/shell\.mjs/)
   assert.equal(hooks.SubagentStart[0].matcher, '^delivery:')
   assert.equal(hooks.SubagentStop[0].matcher, '^delivery:')
-  assert.equal(hooks.PreToolUse.length, 5)
+  assert.equal(hooks.PreToolUse.length, 6)
   const watcher=hooks.PreToolUse[4]
   assert.equal(watcher.matcher,'^Bash$')
   assert.equal(watcher.hooks[0].asyncRewake,true)

@@ -18,7 +18,7 @@ export function handoff(p,run,agents){
   const {id,kind,phase,scope,tier,domains,goal,criteria,required,ticketScope,tickets,testPolicy,acceptance,
     baseline,workflowVersion,candidate,verification:v,ci,pr,work,notes,deferrals,pushConditions}=run
   const summary={id,kind,phase,scope,tier,domains,goal,criteria,required,ticketScope,tickets,testPolicy,acceptance,
-    baseline,workflowVersion,candidate,pr,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,deferrals,pushConditions,agreements:run.agreements,bootstrap:run.bootstrap,
+    baseline,workflowVersion,candidate,pr,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportReview:run.exportReview,deferrals,pushConditions,agreements:run.agreements,bootstrap:run.bootstrap,
     ticketTargets:run.ticketTargets,missingSources:missingSources(run),pendingReceipts:pendingReceipts(run),receipts:run.receipts,
     ciHandoff:ci?.results?.testerPrompt,
     work:work && {handoff:work.handoff,gateCount:work.gates?.length},

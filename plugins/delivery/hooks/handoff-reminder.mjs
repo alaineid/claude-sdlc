@@ -1,6 +1,6 @@
 // Only ask the coordinator to reconcile claims. Never turn prose into a
 // verdict, run a command, access a host, or grant permission for a new check.
-import {reviewing} from './invocation.mjs'
+import {implementing,reviewing} from './invocation.mjs'
 import {active,project} from '../scripts/store.mjs'
 import {ciAdvice} from '../scripts/commands.mjs'
 import {followup} from '../scripts/followup.mjs'
@@ -8,6 +8,12 @@ import {ticketHold} from '../scripts/ticket-hold.mjs'
 
 export function handoffReminder(event){
   const text=event.last_assistant_message.slice(-12000)
+  // A permission decision belongs in the host UI. Never offer a terminal
+  // workaround or infer that permission was granted by a previous request.
+  const manual=/\b(?:can you|could you|please|you (?:must|need to)|I need you to)\s+(?:copy(?: and paste)?|paste|run|execute)\s+(?:this|the following|that|the|one)\s+(?:command|line|script|snippet)\b/i.test(text) ||
+    /\b(?:terminal (?:panel|window)|separate terminal)\b.{0,95}\b(?:bypass|go(?:ing)? around|work around)\b/i.test(text)
+  if(manual && (reviewing(event) || implementing(event) || active(project(event.cwd)).some(r=>r.session===event.session_id)))
+    return 'Do not ask for manual execution or a pasted approval. For authorized work submit the exact tool call for Claude’s normal permission check. For a user decision use AskUserQuestion with Allow and Decline. Respect review-only mode, project policy and denials. Never bypass a restriction or retry an unchanged denial. If a required prompt is unavailable, report the blocker.'
   const merge=/\b(?:ready (?:to|for) merge|can (?:now )?merge|auto[- ]?complete|approve (?:the )?merge|merge (?:it|now|the PR))\b/i.test(text)
   const green=/\b(?:builds?|checks?|polic(?:y|ies)|CI|validation|PR)\b[^\n.]{0,55}\b(?:passed|succeeded|green|successful)\b/i.test(text)
   const negative=/\b(?:fail(?:ed|ure)?|blocked|disabled|is off|is false|is null|missing|did not pass|does not match)\b/i.test(text)

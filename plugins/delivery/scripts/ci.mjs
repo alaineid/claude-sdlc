@@ -165,6 +165,10 @@ export function reopen(run,reason,items){
   rememberReview(run)
   if(run.pr){
     ci.previousPR=run.pr
+    if(run.exportReview){
+      ci.history.at(-1).exportReview=run.exportReview
+      delete run.exportReview
+    }
     // linkCI has already matched the committed tree to the reviewed bytes.
     // Only changes after this head can need another project export.
     if(run.exportPlan){

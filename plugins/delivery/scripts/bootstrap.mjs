@@ -1,6 +1,7 @@
 // Establish only an empty first parent. The coordinator runs both Git commands
 // separately, through the normal permission checks and repository hooks.
 import {randomBytes} from 'node:crypto'
+import {decisionQuestion} from './decision.mjs'
 import {git,hash,revision,snapshot} from './store.mjs'
 import {ready} from './lifecycle.mjs'
 import {reviewedTree} from './tree.mjs'
@@ -69,8 +70,9 @@ export function preview(p,run,target,options){
   inspect(p,run,request,false)
   check(!git(p.root,'ls-remote','origin'),'Remote has refs. Use its existing base instead.')
   run.bootstrap=request
-  return {target,commands:[commit,push(target)],approval:'approve bootstrap '+run.id+' '+request.nonce,
-    next:'Show the verified origin, target and empty commit to the user. Wait for the exact approval line.'}
+  const approval='approve bootstrap '+run.id+' '+request.nonce
+  return {target,commands:[commit,push(target)],approval,decision:decisionQuestion(run,approval),
+    next:'Show the verified origin, target and empty commit. Pass decision unchanged to AskUserQuestion. Wait for a recorded choice before proceeding.'}
 }
 
 export function approveBootstrap(run,prompt){

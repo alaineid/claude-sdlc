@@ -38,6 +38,14 @@ Open a new session or run `/reload-plugins`. Keep the checkout in place if you i
 
 The two implementation commands take a description, a ticket reference, a plan or relevant PR context. Supply one scope flag at most. Use normal conversation to clarify decisions or ask the coordinator to address new feedback. The optional merge check is read-only.
 
+## Delivery 1.11.20
+
+During `/build-feature` and `/fix-bug`, Claude Code handles permissions for worktree `git restore`, `git clean` (including previews), and solution exports. Delivery neither grants permission nor requires a manual terminal step. Staged changes, publication and direct edits to generated files retain their separate checks. `/review-pr` stays read-only.
+
+For a workflow decision about an explicit deferral, an empty initial branch or a conditional CI push, interactive sessions offer **Allow** and **Decline**. An unanswered question leaves the decision pending. Tool permissions remain separate.
+
+A planned export can name output directories. Direct solution exports can also be observed without a plan when they start from clean protected paths. The reviewer sees any missing provenance on a legacy folder declaration. A pipeline’s exit code alone cannot verify the producer.
+
 ## Delivery 1.11.19
 
 `/build-feature` and `/fix-bug` now prompt for a verified PR description before recommending a merge with outstanding live checks. A project watcher must record the exact head with `ci-result`. The built-in reconciler returns the same refresh instructions. Record each live result before discussing repairs. A single reminder can catch missing evidence at handoff. It never creates a verdict.
@@ -309,7 +317,7 @@ Both commands check the exact list of final test commands and local executables 
 
 For new runs, the Bash hook blocks common Git staging and commit commands until verification succeeds. It applies to the current session and checkout. It cannot police external terminals or opaque shell scripts. A confirmed review blocker survives a rejected revision or a resumed session. Scope expansion waits for an accepted repair plan.
 
-The reviewer and tester compare the original request and amendments with the numbered outcomes. To defer a requirement, Claude shows the gap, impact and a one-time approval line. Send that exact line in the same Claude Code session and checkout only if you agree. Approved deferrals remain visible as DEFERRED. Missing decisions block publication. An unrelated prompt never records approval. Existing runs retain their original checkpoint protocol.
+The reviewer and tester compare the original request and amendments with the numbered outcomes. To defer a requirement, Claude shows the gap and impact. Choose Allow or Decline in that session. Approved deferrals remain visible as DEFERRED. Missing decisions block publication. An unrelated prompt never records approval. Existing runs retain their original checkpoint protocol.
 
 ## Delivery 1.7.0
 

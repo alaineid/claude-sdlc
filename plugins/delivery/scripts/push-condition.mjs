@@ -1,5 +1,6 @@
 // Store restrictions, never prompt contents. Only a direct user event may relax one.
 import {randomBytes} from 'node:crypto'
+import {decisionQuestion} from './decision.mjs'
 import {hash} from './store.mjs'
 import {reviewedTree} from './tree.mjs'
 
@@ -40,9 +41,21 @@ function exception(run,key,status){
 
 export function allowPendingPush(run,agents,event){
   if(event.hook_event_name!=='UserPromptSubmit' || event.agent_id || event.agent_type || event.session_id!==run.session)return
-  const prompt=event.prompt?.trim()
+  return approvePush(run,agents,event.prompt?.trim())
+}
+
+export function pendingPush(run,agents,key){
+  const status=current(run,agents,key)
+  const line=exception(run,key,status)
+  const approved=run.pushConditions?.[key]?.approval
+  const granted=line && approved?.session===run.session && approved?.checkId===run.verification.checkId &&
+    approved?.token===run.candidate.token
+  return {status,granted:!!granted,line:granted?undefined:line}
+}
+
+export function approvePush(run,agents,prompt){
   const key=/^allow push for CI [a-f0-9]{10} (R[1-9]\d*) [a-f0-9]{16}$/.exec(prompt)?.[1]
-  if(!key || prompt!==exception(run,key,current(run,agents,key)))return
+  if(!key || prompt!==pendingPush(run,agents,key).line)return
   run.pushConditions[key].approval={session:run.session,checkId:run.verification.checkId,
     token:run.candidate.token,at:new Date().toISOString()}
   return key+' may be pushed for CI on this candidate only. It still requires tester PASS for acceptance.'
@@ -51,15 +64,12 @@ export function allowPendingPush(run,agents,event){
 // Called just before prepublish or local finish and again at the Git boundary.
 export function requirePushPass(run,agents,p){
   if(!run.pushConditions)return
-  for(const [key,entry] of Object.entries(run.pushConditions)){
-    const status=current(run,agents,key)
-    if(status==='PASS')continue
-    const line=exception(run,key,status)
-    const approved=entry.approval
-    if(line && approved?.session===run.session && approved?.checkId===run.verification.checkId &&
-      approved?.token===run.candidate.token)continue
+  for(const key of Object.keys(run.pushConditions)){
+    const {status,granted,line}=pendingPush(run,agents,key)
+    if(status==='PASS' || granted)continue
     throw Error('User requires tester PASS on '+key+' before push. Current verdict is '+status+'. '+
-      (line?'If the check needs a push, explain why and ask the user to send this exact line for this candidate only: '+line:
+      (line?'Explain the dependency. Pass this decision unchanged to AskUserQuestion and wait for a recorded choice. '+
+        JSON.stringify(decisionQuestion(run,line))+' Internal reference '+line:
         'Wait for the current tester to confirm the requirement.'))
   }
   // Local workflows finish before committing. Preserve proof for the push.

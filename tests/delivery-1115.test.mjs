@@ -25,7 +25,7 @@ for(const kind of ['build-feature','fix-bug']){
     assert.equal(pre('git status',{session_id:'unrelated'}),undefined)
   })
 
-  test(kind+' allows read-only generated file inspection and stops unverified exports with no prior roots',t=>{
+  test(kind+' leaves producer permissions to Claude while retaining generated file verification',t=>{
     const {cwd,run,call,pre,hook,write,post}=fixture(t,kind)
     const input={file_path:join(cwd,'outputs/core.xml')}
     assert.equal(hook('preflight','Read',input,{agent_type:'delivery:analyst',agent_id:'a'}).permissionDecision,undefined)
@@ -35,14 +35,14 @@ for(const kind of ['build-feature','fix-bug']){
     const paths=['generated/first.xml','generated/second.xml']
     mkdirSync(join(cwd,'generated'))
     assert.match(call('generate',cmd,...paths).stderr,/protect.*generated/i)
-    assert.match(pre(cmd),/generate/i)
+    assert.equal(pre(cmd),undefined)
     assert.match(call('verify','none').stderr,/export/i)
     assert.match(pre('node "'+plugin+'scripts/run.mjs" generate abcd "'+cmd+'" file | cut -c1-100'),/pipe/i)
     const plan=run('generate',cmd,'--protect=generated',...paths)
     assert.deepEqual(plan.exportPlan.paths,paths)
     assert.ok(plan.protectedPaths.includes('generated'))
     assert.equal(pre(cmd),undefined)
-    assert.match(pre(cmd+' | head'),/generator|export/i)
+    assert.equal(pre(cmd+' | head'),undefined)
     for(const file of paths)write(file,'new xml')
     assert.ok(call('verify','none').status)
     post(cmd,{exitCode:0})
@@ -151,8 +151,8 @@ for(const kind of ['build-feature','fix-bug']){
     const options=roots.map(dir=>'--protect='+dir)
     for(const root of roots)mkdirSync(join(cwd,root),{recursive:true})
     const files=roots.flatMap(root=>Array.from({length:41},(_,i)=>root+'/{6BBD6958-87FF-4839-8AA6-'+String(i).padStart(12,'0')+'}.xml'))
-    assert.match(pre(cmd),/generate/)
-    assert.match(pre('pac solution unpack --zipfile foo.zip'),/generate/)
+    assert.equal(pre(cmd),undefined)
+    assert.equal(pre('pac solution unpack --zipfile foo.zip'),undefined)
     assert.equal(pre('pac solution export --help'),undefined)
     assert.equal(pre('cat ./tools/Export-Unpack-Data.ps1'),undefined)
     assert.match(call('generate',cmd,...files).stderr,/Uncovered/)
