@@ -190,6 +190,19 @@ export function reserve(p,run,index,event){
   }
 }
 
+// Results recorded while a foreign file was in the checkout prove nothing about
+// this candidate. Every started command runs again and the tester signs again.
+export function restartGates(p,run){
+  const v=run.verification
+  if(!v?.final)return []
+  const started=v.attempts.map((_,i)=>i).filter(i=>existsSync(reservation(p,run,i)))
+  for(const i of started)v.attempts[i]++
+  delete v.passed
+  delete v.previousVerdict
+  v.checkId=randomBytes(6).toString('hex')
+  return started.map(i=>'G'+(i+1))
+}
+
 export function retry(p,run,key,reason){
   const v=run.verification
   const index=/^G[1-9]\d*$/.test(key)?Number(key.slice(1))-1:-1

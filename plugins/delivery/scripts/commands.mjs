@@ -32,6 +32,7 @@ const syntax={
   coverage:'<id> <candidate> <R1|test|file and case> ...',
   final:'<id> <candidate> <reviewers> <gate commands in order...> [--next=<risk> [--to=<tester id>]]',
   hold:'<id> <candidate> <reason> [R key]',
+  stray:'<id> <candidate> <new untracked file or folder ...>',
   revise:'<id> <candidate> <blocker, required or optional> <summary> [path|anchor|fix|check ...] [--next=<risk>]',
   disposition:'<id> <candidate> <gap id> <disposition> <evidence>',
   defer:'<id> <R key> <reason>',

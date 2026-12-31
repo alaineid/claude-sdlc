@@ -4,6 +4,14 @@ Use `/build-feature` for a feature and `/fix-bug` for a defect. Both publish a r
 
 Requires Claude Code 2.1.292+ with Agent support and Node.js 18+ on PATH. Run `claude plugin install delivery --marketplace "$PWD" --scope user` from the parent marketplace's root, then start a new session. The short names also have `/delivery:build-feature`, `/delivery:fix-bug` and `/delivery:review-pr` variants.
 
+## Delivery 1.12.1
+
+Based on the first real deliveries with 1.12.0. It applies to `/build-feature` and `/fix-bug`. Runs already in progress continue.
+
+- **No wait for the early tester.** `final` starts as soon as the reviewers approve, even while the tester that started beside them is still working. `final --next=<risk>` continues that tester with the registered commands. It finishes its planned focused checks and hands back once. If a tester is still working that Delivery cannot match to this candidate, `final` names it instead of starting another. Another tester, or the same one after that handback, runs only registered commands as before. Finishing still needs its complete verdict on the exact candidate, and a hold still stops it.
+- **Stray test output.** Testers write tool output outside the checkout. If a tool still leaves a file there, the stale candidate message names it. `stray` moves exactly those new untracked files to private scratch, and the reviews stay valid because the candidate is identical again. Registered commands that had already started run again. If files keep appearing, `stray` says to correct what writes them. Any other difference still needs a new freeze and review.
+- **Fewer refused calls.** The final tester can list or test a zip archive, read hashes with `git hash-object --no-filters`, search binary files with `grep -a`, leave paths out of a Git read and compare with `MERGE_HEAD`. Extracting and storing are still refused, and so is anything that starts a configured program.
+
 ## Delivery 1.12.0
 
 This release makes deliveries faster without removing a review, test or approval. It applies to `/build-feature` and `/fix-bug`. Runs already in progress continue.

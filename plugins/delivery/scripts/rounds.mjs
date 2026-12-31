@@ -6,6 +6,7 @@ import {reviewInputs,targetReview} from './delta-review.mjs'
 export {rememberReview,checkReview} from './delta-review.mjs'
 import {discoveryLimits} from './policy.mjs'
 import {newCheck} from './checks.mjs'
+import {frozenAt} from './early-tester.mjs'
 import {hash,snapshot} from './store.mjs'
 
 const stages=['discovery','implementation','review','revision','waiting-user','waiting-environment','publication','waiting-ci','complete']
@@ -100,10 +101,12 @@ export function freeze(p,run,forceFull=false,fullMutations=false,reuseTests='') 
   const changed=canCompare?differences(prior.paths,files.paths):null
   const mode=changed===null || changed.some(file=>sharedInput.test(file))?'full':changed.length?'focused':'unchanged'
   const round=(run.round??0)+1
+  // A repeated freeze of the same content keeps the testers already at work on it.
+  const since=run.phase==='review' && run.candidate?.token===candidate.token?frozenAt(run):Date.now()
   run.round=round
   run.candidate=candidate
   run.manifest={...files,basis,round,reviewInputs:reviewInputs(run)}
-  run.verification={...(run.workflowVersion>=3?newCheck(run):{}),mode,round,fullSuiteOwner:'tester',changedPaths:changed,fullMutations,
+  run.verification={...(run.workflowVersion>=3?newCheck(run):{}),mode,round,frozenAt:since,fullSuiteOwner:'tester',changedPaths:changed,fullMutations,
     handoff:run.work?.handoff,gateCount:run.work?.gates.length,
     previous:mode!=='full'?{token:prior.token,summary:prior.summary}:undefined,
     checks:'Focus on affected cases during review. Defer registered suites and expensive checks until final. Require independent evidence on this candidate.'}

@@ -5,6 +5,7 @@ import {assignment,discoveryScope} from '../scripts/delegation.mjs'
 import {handbackProblem} from './discovery.mjs'
 import {sourceStatus} from '../scripts/tester-source.mjs'
 import {readVerdict} from '../scripts/checks.mjs'
+import {paused} from '../scripts/early-tester.mjs'
 import {brief,collect,reviewer,scopeId} from '../scripts/review-context.mjs'
 import {active,project,sessionRun,usage} from '../scripts/store.mjs'
 
@@ -122,6 +123,11 @@ function record(e) {
   if(row.role==='tester' && run.verification?.checkId){
     row.checkId=run.verification.checkId
     row.verdict=readVerdict(p,run,e.last_assistant_message||response.message)
+    // A pause for its own background command is not a handback yet.
+    // Once it handed back in this round, later pauses do not undo that.
+    const {batch}=run.verification
+    if(row.verdict || !paused(e.session_id,e.agent_id) ||
+      usage(p,run.id).some(a=>a.agent===row.agent && a.batch===batch))row.batch=batch
     // A later Read must never retroactively sign an earlier scope decision.
     if(row.verdict?.statuses.SCOPE==='PASS'){
       const sources=sourceStatus(p,run,e.agent_id)

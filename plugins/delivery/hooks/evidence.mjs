@@ -32,13 +32,15 @@ const fixed=known=>s=>{
   const ends=s.split(/\.{2,3}/)
   return ends.length<=2 && ends.every(end=>known?/^HEAD(?:\^|~1)?$/.test(end) ||
     /^[a-f0-9]{7,64}$/.test(end) && known.some(sha=>sha?.startsWith(end)):
-    /^(?:HEAD|[a-f0-9]{7,64})(?:[~^]\d*)*$/.test(end))
+    /^(?:HEAD|MERGE_HEAD|[a-f0-9]{7,64})(?:[~^]\d*)*$/.test(end))
 }
 const inside=path=>/^[\w.][\w./ @+$()[\]-]*$/.test(path) && !path.split('/').some(s=>s==='..'||s.toLowerCase()==='.git')
+// After -- a path can also be left out: ":(exclude)docs", ":!docs" or ":^docs".
+const scoped=path=>inside(path.replace(/^:(?:\(exclude\)|[!^])/,''))
 const summaries=['--stat','--name-status','--name-only','--shortstat','--numstat','--summary','--raw']
 // Only options that select or format output. Never one that writes a file,
 // starts a pager or runs an external diff, text converter or editor.
-const display=s=>summaries.includes(s) || /^(?:--stat=[1-9]\d{0,2}(?:,\d{1,3})?|-U\d{1,3}|--unified=\d{1,3}|--(?:cached|staged|no-ext-diff|no-textconv|no-color|no-renames|ignore-all-space)|-[wbM])$/.test(s)
+const display=s=>summaries.includes(s) || /^(?:--stat=[1-9]\d{0,2}(?:,\d{1,3})?|-U\d{1,3}|--unified=\d{1,3}|--abbrev=\d{1,2}|--(?:cached|staged|no-ext-diff|no-textconv|no-color|no-renames|ignore-all-space)|-[wbM])$/.test(s)
 const header=s=>/^(?:-s|--no-patch|--oneline|--(?:format|pretty)=[\w%:;,./ |#()\[\]+-]{1,200})$/.test(s) && !/%[xG]/.test(s)
 
 // One Git read with literal arguments. The caller has already removed -c, -C
@@ -48,7 +50,7 @@ function plainRead(op,args,known){
   const revision=fixed(known)
   const split=args.indexOf('--')
   const paths=split<0?[]:args.slice(split+1),rest=split<0?args:args.slice(0,split)
-  if(split>=0 && !paths.length || paths.length>32 || !paths.every(inside))return false
+  if(split>=0 && !paths.length || paths.length>32 || !paths.every(scoped))return false
   const flags=rest.filter(s=>s.startsWith('-')),names=rest.filter(s=>!s.startsWith('-'))
   const all=test=>flags.every(test),targets=names.length<=2 && names.every(revision)
   if(op==='diff')return all(display) && targets
@@ -59,6 +61,9 @@ function plainRead(op,args,known){
   if(op==='log')return all(s=>display(s) || header(s) || /^-\d{1,3}$/.test(s) || /^(?:--max-count=\d{1,3}|--first-parent|--no-merges|--merges)$/.test(s)) && targets
   if(op==='status')return all(s=>/^(?:-s|-sb|--short|--branch|--porcelain(?:=v[12])?|-u(?:all|no|normal)|--untracked-files=(?:all|no|normal))$/.test(s)) && names.every(inside)
   if(op==='ls-files')return all(s=>/^(?:-[ocmds]|--(?:others|cached|modified|deleted|stage|exclude-standard))$/.test(s)) && names.every(inside)
+  // Prints a hash. Without -w nothing is stored, and --no-filters starts no
+  // configured clean filter such as Git LFS.
+  if(op==='hash-object')return flags.join()==='--no-filters' && names.length+paths.length>0 && names.length<=32 && names.every(inside)
   if(op==='rev-parse')return all(s=>/^--(?:verify|short|abbrev-ref|show-toplevel|show-prefix)$/.test(s)) && names.every(revision)
   if(op==='merge-base')return all(s=>s==='--is-ancestor') && names.length===2 && names.every(revision)
   if(op==='branch')return rest.join(' ')==='--show-current' && !paths.length
@@ -171,6 +176,8 @@ export function supportRead(command){
     }
     return args.length===2 && args.every(literal)
   }
+  // List or test an archive. Extraction needs other options.
+  if(tool==='unzip')return /^-(?:l|v|t|Z1?)$/.test(args.shift()??'') && args.length>0 && args.length<=32 && args.every(literal)
   if(tool==='shasum' && args[0]==='-a' && args[1]==='256')args.splice(0,2)
   // Print a numbered range only. No other sed script, and never in place.
   if(tool==='sed'){

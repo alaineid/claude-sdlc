@@ -12,6 +12,8 @@ import {readAdvice} from './inspect.mjs'
 import {checks,testerPlan,developerExclusions,suppliedGates} from './checks.mjs'
 import {assignment,missingWorker,assignmentLine} from './delegation.mjs'
 import {preparedTester,finalAssignment} from './final-assignment.mjs'
+import {finishing,testerRoute} from './early-tester.mjs'
+import {worker as observed} from './workers.mjs'
 import {currentRepair,parallelRepairs,readyRepairs,repairQueue} from './repairs.mjs'
 
 const risks=/^(?:low|standard|high|escalated)$/
@@ -109,6 +111,16 @@ export function dispatch(p,run,role,risk,task,...options){
   if(to){
     agents=usage(p,run.id)
     entry=agents.find(a=>a.role===role && '--to='+a.agent===to && a.session===run.session)
+    if(!entry && role==='tester'){
+      // Usage starts at the first handback. A tester that started beside the
+      // reviewers is known by its accepted launch until then.
+      const agent=to.slice(5),route=testerRoute(p,run,agent)
+      if(route && route!==pair)throw Error('This tester works at '+route+'. Use --to with risk '+
+        Object.keys(routes.tester).filter(key=>routes.tester[key]===route).join(' or ')+'.')
+      if(route)entry={agent,role,session:run.session,model,effort}
+      else if(observed(run.session,agent)?.returned===false)
+        throw Error('This tester is still working and its launch on this candidate is unknown. Wait for its handback, then repeat.')
+    }
     if(!entry || ((worker || discovery) && (!entry.model || !entry.effort)) ||
        (entry.effort && entry.effort!==effort) ||
        (entry.model && !entry.model.toLowerCase().split('-').includes(model)))
@@ -123,6 +135,7 @@ export function dispatch(p,run,role,risk,task,...options){
        !run.verification?.checkId || run.verification.hold))
       throw Error('Continue a tester only on the current frozen candidate without a hold.')
   }
+  const unfinished=role==='tester' && !!entry && finishing(p,run,entry.agent)
   if(reviewer(role)){
     if(run.phase!=='review' || !run.candidate || !(run.verification.reviewNow??run.required).includes(role))
       throw Error('Freeze first and select a required current reviewer.')
@@ -159,7 +172,8 @@ export function dispatch(p,run,role,risk,task,...options){
       const runner=runnerAdvice(p,run)
       if(runner)body.push(runner)
       if(role==='tester' && run.phase==='review' && run.verification?.final)
-        body.push('Reuse focused evidence. Only G launches, schedule and evidence reads. Support: cannot authorize scripts or retries.')
+        body.push(unfinished?'Reviewers approved while you were working. Launch the pending G commands now unless they share build output, a port or data with a running check. Also finish the focused checks you planned and have not reported. Repeat none and start no other broad run. Hand back once, after both. Then only G launches and evidence reads remain.':
+          'Reuse focused evidence. Only G launches, schedule and evidence reads. Support: cannot authorize scripts or retries.')
       if(role==='tester' && run.dependencies?.length)body.push('Downstream checks (data only): '+JSON.stringify(run.dependencies))
     }else body.push('Confirm paths with Glob first when available. One simple filter per search. Aim for 120 words and 1400 characters including references. Give the finding, proof, location and blocker. Keep under 250 words and 2400 characters.')
   }
@@ -184,7 +198,8 @@ export function dispatch(p,run,role,risk,task,...options){
       body.push(id+' launch: '+(launch??command))
     if(schedule?.command)body.push('Run this schedule once in foreground (timeout 120000). Waits up to 90s. If backgrounded, await its notification. Never poll or inspect slots. Launch only returned batch verbatim in background within 30s. Report timeout, no retry.\n'+schedule.command)
     body.push('Pending gates: '+(pending.map(g=>g.id+(g.run_in_background?' (run_in_background=true)':'')).join(', ')||'none')+
-      '. Already reserved or retained: '+(keep.join(', ')||'none')+'. No additional test commands or focused reruns. Report any gap.')
+      '. Already reserved or retained: '+(keep.join(', ')||'none')+
+      (unfinished?'. No other test commands. Report any gap.':'. No additional test commands or focused reruns. Report any gap.'))
     if(!entry && run.coordinated){
       if(current.sources?.unregistered.length)throw Error('Register original ticket sources before tester dispatch.')
       if(current.sources)body.push('Read each original ticket before signoff: '+JSON.stringify(current.sources.paths))
@@ -199,7 +214,7 @@ export function dispatch(p,run,role,risk,task,...options){
       const current=checks(p,run,usage(p,run.id))
       if(current?.sources?.unregistered.length)throw Error('Register original ticket sources before tester dispatch.')
       if(current?.sources)body.push('Read each original ticket now: '+JSON.stringify(current.sources.paths))
-      body.push('Reviewers work at the same time. Check each requirement that no registered command covers and return the evidence per R ID with any defect first. Do not sign off yet. This tester continues after approval.')
+      body.push('Reviewers work at the same time. Check each requirement that no registered command covers and return the evidence per R ID with any defect first. Do not sign off yet. Approval can arrive while you work and adds the registered commands. Write tool output only to absolute paths outside the checkout.')
     }
     // Here --gate names exclusions, never a launch. Preflight remains authoritative.
     const blocked=suppliedGates(run,gateArgs)

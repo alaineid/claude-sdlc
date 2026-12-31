@@ -12,6 +12,7 @@ import { gateId,equivalentGate } from '../scripts/checks.mjs'
 import { ready } from '../scripts/lifecycle.mjs'
 import { sourceStatus } from '../scripts/tester-source.mjs'
 import {testerProblem} from '../scripts/final-assignment.mjs'
+import {recordTester} from '../scripts/early-tester.mjs'
 import {workerRole} from '../scripts/workers.mjs'
 import { checkCIPrompt } from '../scripts/ci-handoff.mjs'
 
@@ -81,6 +82,9 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
         const text=input.message??input.content
         const reason=testerProblem(p,run,text,to) || checkCIPrompt(run,text,true)
         if(reason)return deny(reason)
+        // Dispatch names the candidate in every tester continuation. A stop or a question does not.
+        if(text?.includes('Current candidate '+run.candidate?.token))
+          try{recordTester(p,run,{to})}catch{ /* Its start time still counts. */ }
       }
       if(run.delegation && ['developer','architect'].includes(entry?.role) &&
         entry.assignment!==assignment(run,entry.role) && !/^(stop|pause|cancel|wait)\b/i.test(input.message??input.content))
@@ -210,6 +214,7 @@ function route({ tool_name, tool_input: input, session_id, cwd }) {
       const problem=briefProblem(run,role,input.prompt)
       if(problem)return deny(problem)
       if(repairs)try{recordLaunch(p,run,repairs)}catch{ /* The current repair stays assignable without a receipt. */ }
+      if(role==='tester')try{recordTester(p,run,{route:pair})}catch{ /* Final can still continue this tester after its handback. */ }
     }
   }
   const updated=completeEffort?{updatedInput:{...input,effort}}:undefined

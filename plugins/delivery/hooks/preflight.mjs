@@ -126,7 +126,7 @@ function shell(command,cwd,inspection) {
     if(arg==='-e'||arg==='--regexp'){expression=true;j++;continue}
     if(/^(?:-[ABCmg]|--glob|--max-columns|--include|--exclude)$/.test(arg)){j++;continue}
     if(/^(?:-[ABCm]\d+|--(?:glob|include|exclude|exclude-dir)=.+|--no-heading)$/.test(arg))continue
-    if(tool==='grep'?/^-[rRnEiIFwlHhsvxoc]+$/.test(arg):/^-[nFiwlHsvxoc]+$/.test(arg))continue
+    if(tool==='grep'?/^-[rRnEiIFwlHhsvxoca]+$/.test(arg):/^-[nFiwlHsvxoc]+$/.test(arg))continue
     return
   }
   if(!expression)positional.shift()
@@ -371,6 +371,7 @@ async function decide(event,inspection){
 async function policyForRun(p,run,event,inspection){
   const {cwd,session_id,agent_id,agent_type:role,tool_input:{command}}=event
   const {hash}=await import('../scripts/store.mjs')
+  let focused=false
   if(event.tool_name==='Bash'){
     if(run.coordinated && command.includes('schedule.mjs') && capacityRead(run,command)){
       if(role!=='delivery:tester')return 'The final tester owns scheduling. Await the existing result without launching another wait.'
@@ -429,14 +430,17 @@ async function policyForRun(p,run,event,inspection){
         if(capacityRead(run,command))return
         const evidence=await readOnly(run,command,cwd,inspection)
         if(evidence)return evidence===true?undefined:evidence
+        // Approval can overtake a tester that started beside the reviewers.
+        const {finishing}=await import('../scripts/early-tester.mjs')
+        focused=finishing(p,run,agent_id)
         const {testInvocation,liveTarget}=await import('../scripts/test-policy.mjs')
-        if(testInvocation(command) && !liveTarget(run,event))
+        if(!focused && testInvocation(command) && !liveTarget(run,event))
           return 'Only registered final tests may run now. Never relabel a test as Support: or repeat focused runs. Return any gap to the coordinator.'
         // The description never authorizes anything. Only the command counts.
-        return 'This command does not match a registered final check. Use the exact G command or report the gap for rebind. Collect evidence with one plain grep, ls, cat or read-only git command, or with Read. In git name HEAD or a commit ID, put paths after --, and add --no-ext-diff --no-textconv to a patch if a converter is configured. Support: cannot authorize scripts or a retry.'
+        if(!focused)return 'This command does not match a registered final check. Use the exact G command or report the gap for rebind. Collect evidence with one plain grep, ls, cat or read-only git command, or with Read. In git name HEAD or a commit ID, put paths after --, and add --no-ext-diff --no-textconv to a patch if a converter is configured. Use --no-filters with hash-object. Support: cannot authorize scripts or a retry.'
       }
     }
-    if(tester && run.workflowVersion>=3 && !run.verification.final && !run.verification.fullMutations && broadCheck(command))
+    if(tester && run.workflowVersion>=3 && (!run.verification.final || focused) && !run.verification.fullMutations && broadCheck(command))
       return 'Defer broad checks until final. Return the command to the coordinator for registration and use a focused selection during review.'
   }
   if(!role && !agent_id && run.timeline?.at(-1)?.stage==='discovery'){

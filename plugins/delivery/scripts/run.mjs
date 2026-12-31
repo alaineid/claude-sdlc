@@ -27,12 +27,14 @@ import {timing} from './timing.mjs'
 import {classify,plan,complexityAdvice,followupAdvice} from './policy.mjs'
 import {planRepairs,resolveRepairs,extendRepair,repairProgress,repairStep,currentRepair,updateRepair,checkRepairEvidence} from './repairs.mjs'
 import {recordSource} from './tester-source.mjs'
+import {continuing,testersAtWork} from './early-tester.mjs'
+import {moveStray,staleCandidate} from './stray.mjs'
 import {checkReview,freeze,invalidate,progress,revise,stage} from './rounds.mjs'
 import {decisionQuestion} from './decision.mjs'
 import {request,withdraw} from './deferrals.mjs'
 import {missingInputs,requires} from './gate-inputs.mjs'
 import {workers} from './workers.mjs'
-import {developerExclusions,testerPlan,gateId,registerGate,pendingStates,newCheck,retry,checks,recheck,retainPassed,requireTester,validateFinal,rebind} from './checks.mjs'
+import {developerExclusions,testerPlan,gateId,registerGate,pendingStates,newCheck,retry,checks,recheck,retainPassed,restartGates,requireTester,validateFinal,rebind} from './checks.mjs'
 import {monitorStatus,monitorAdvice,linkOptions} from './monitor.mjs'
 import {currentEvidence,followup,pending,planCheck,reconcile,recordResult,sessionOption} from './followup.mjs'
 import {declareTickets,track,ready,link,sync} from './lifecycle.mjs'
@@ -72,6 +74,10 @@ function prepareNext(p,run,op,plan,next,gates){
   if(!plan)return
   const role=following[op]
   if(role==='developers'?!/^dispatch-(?:one|ready)-repairs?$/.test(next??''):run.phase!=='review' || run.verification?.hold)return
+  // Approval never starts a second tester beside one that is still working.
+  const early=op==='final' && !plan.options.some(value=>value.startsWith('--to='))?continuing(p,run):{}
+  if(early.problem)return {problem:early.problem+' The final step is saved.'}
+  if(early.id)plan.options.push('--to='+early.id)
   try{
     return dispatch(p,run,role,plan.risk,plan.task,...plan.options,...gates.map(command=>'--gate='+command))
   }catch(error){return {problem:error.message+' The '+op+' step is saved. Prepare this dispatch separately.'}}
@@ -315,7 +321,9 @@ function main([op,...args]) {
   }
   const originalPaths=Object.keys(run.manifest?.paths??{})
   const before=progress(run).budget
-  const currentCandidate=()=>requireValue(run.phase==='review' && arg===run.candidate?.token && arg===snapshot(p).token,'Stale candidate. Freeze and verify again.')
+  const currentCandidate=()=>{
+    if(run.phase!=='review' || arg!==run.candidate?.token || arg!==snapshot(p).token)throw Error(staleCandidate(p,run,arg))
+  }
   const v=run.verification
   const gate=value=>{
     const command=text(value,2000)
@@ -448,6 +456,23 @@ function main([op,...args]) {
       withdraw(p,run,arg)
       next='verify-mandatory-requirement'
     }
+  } else if(op==='stray'){
+    const {scratch,files}=moveStray(p,run,arg,rest)
+    run.notes.push('Moved '+files.length+' stray file'+(files.length===1?'':'s')+' out of the checkout: '+files.slice(0,8).join(', '))
+    const test=v.final && !v.hold,rerun=restartGates(p,run)
+    // Repeating the same step would only leave the same file again.
+    // A report can get a new name each time, so a second round of repeated commands counts too.
+    const again=rerun.length && v.restarted?files:files.filter(path=>v.strayed?.includes(path))
+    v.strayed=[...new Set([...(v.strayed??[]),...files])]
+    if(rerun.length)v.restarted=true
+    save(p,run)
+    return {id,phase:run.phase,candidate:run.candidate,moved:files,scratch,rerun:rerun.length?rerun:undefined,
+      repeated:again.length?'New files keep appearing in the checkout: '+again.slice(0,8).join(', ')+'. Find what writes them. '+
+        'If a registered command does, point its output outside the checkout with rebind, or revise so that the project ignores the files. '+
+        'Do not repeat the same step unchanged.':undefined,
+      next:again.length?'stop-writing-into-the-checkout':test?'dispatch-tester-again':'repeat-the-refused-command',
+      tester:test?(rerun.length?rerun.join(', ')+' ran while the files were there and must run again. Let a launch that is still running end first. ':'')+
+        'Use dispatch tester with --to and the pending --gate commands. The tester signs the new footer.':undefined}
   } else if(op==='coverage'){
     currentCandidate()
     mapCoverage(run,rest.map(value=>text(value,500)))
@@ -487,7 +512,8 @@ function main([op,...args]) {
         if(v.reviewReuse==='docs')checkReview(run)
         if(strict && (!v.final || rest.length>1))validateFinal(run,rest.slice(1).map(s=>text(s,2000)))
         requireCoverage(run)
-        if(!v.final)Object.assign(v,newCheck(run),{final:true,reviewers,checks:'One final pass. Run each pending gate once and return the tester verdict.'})
+        const focusing=v.final?[]:testersAtWork(p,run)
+        if(!v.final)Object.assign(v,newCheck(run),{final:true,reviewers,...(focusing.length?{focusing}:{}),checks:'One final pass. Run each pending gate once and return the tester verdict.'})
       }
       next=v.final?'verify-final':'confirm-final-commands'
     }
@@ -633,7 +659,7 @@ function main([op,...args]) {
       delete run.manifest
     }
     if(publish || !run.ci)requireLength(p,run,()=>results(p,run,tester),remote)
-  } else throw Error('Expected start, resume, coverage, dispatch, design, baseline, protect, generate, dependency, bootstrap, bootstrap-confirm, agreement, disposition, source, acceptance, receipt, handoff, push-hold, policy, prepublish, ci-result, reopen, ticket, ticket-recovery, add, note, stage, implement, gates, requires, verify, hold, revise, extend, resolved, retarget, defer, withdraw, final, rebind, retry, finish, report, link, monitor, postcheck, postresult or sync')
+  } else throw Error('Expected start, resume, coverage, dispatch, design, baseline, protect, generate, dependency, bootstrap, bootstrap-confirm, agreement, disposition, stray, source, acceptance, receipt, handoff, push-hold, policy, prepublish, ci-result, reopen, ticket, ticket-recovery, add, note, stage, implement, gates, requires, verify, hold, revise, extend, resolved, retarget, defer, withdraw, final, rebind, retry, finish, report, link, monitor, postcheck, postresult or sync')
   let prRefresh
   if(['ci-result','finish'].includes(op))({next,prRefresh}=prHandoff(run,next))
   save(p,run)
@@ -644,6 +670,8 @@ function main([op,...args]) {
   const update={id,phase:run.phase,candidate:run.candidate,progress:current,previousBudget}
   if(op==='stage')return update
   const launch=prepareNext(p,run,op,upcoming,next,op==='final'?rest.slice(1):[])
+  const early=op==='final' && !launch?continuing(p,run):{}
+  const earlyTester=early.id || early.problem?early:undefined
   // Avoid re-reading tester logs and repeating the full contract for small updates.
   if(run.coordinated && ['note','coverage','resolved','extend','retarget'].includes(op))
     return {...update,next,coverage:op==='coverage'?coverage(run):undefined,repair:repairProgress(run,p),launch}
@@ -665,7 +693,7 @@ function main([op,...args]) {
     overlaps(p.root,run.baseline.head,run.candidate?.head,Object.keys(run.manifest?.paths??{}).concat(op==='verify'?[]:originalPaths)):undefined
   return {id,phase:run.phase,next,followupAdvice:op==='implement'?followupAdvice:undefined,deploymentPlan:livePlan(run,tester),developerExclusions:exclusions,coverage:coverage(run),overlaps:overlap,testerPlan:['final','rebind','retry'].includes(op)?testerPlan(run,tester,launches):undefined,tier:run.tier,domains:run.domains,results:summary,delegation:run.delegation,dependencies:run.dependencies,protectedPaths:run.protectedPaths,exportPlan:op==='generate'?run.exportPlan:undefined,exportReview:run.exportReview,reviewEvidence:op==='verify'?reviewEvidence(run):undefined,reviewBrief:op==='verify'?brief(run):undefined,operational:operational(run,agents),gateOwner,publicationAdvice,prPreparation:publicationAdvice?prPreparation(run,summary):undefined,missingInputs:missingInputs(run),pendingReceipts:pendingReceipts(run),
     missingSources:op==='acceptance'?missingSources(run):undefined,
-    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,decision:approval?decisionQuestion(run,approval):undefined,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,launch,repair:repairProgress(run,p),progress:current,previousBudget,verification,checks:tester,
+    ticketHold:ticketHold(run),prRefresh,ciHandoff:op==='ci-result'?run.ci?.results?.testerPrompt:undefined,watch:op==='finish'?monitorStatus(p,run):undefined,approval,decision:approval?decisionQuestion(run,approval):undefined,testPolicy:run.testPolicy,suites:run.ci?.suites,deferrals:run.deferrals,launch,earlyTester,repair:repairProgress(run,p),progress:current,previousBudget,verification,checks:tester,
     pushConditions:run.pushConditions,followUps:run.followUps,gateCount:run.work?.gates.length,candidate:run.candidate,required:run.required,criteria:run.criteria,agents:run.workflowVersion>=6 && op!=='finish'?undefined:agents}
 }
 try {console.log(JSON.stringify(main(process.argv.slice(2))))}
